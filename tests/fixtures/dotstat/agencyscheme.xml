@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<message:Structure xmlns:message="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:structure="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:common="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">
+  <message:Header><message:ID>FIXTURE</message:ID><message:Test>true</message:Test><message:Prepared>2026-11-25T00:00:00Z</message:Prepared><message:Sender id="FIXTURE" /></message:Header>
+  <message:Structures>
+    <structure:OrganisationSchemes>
+      <structure:AgencyScheme id="AGENCIES" agencyID="SDMX" version="1.0" isFinal="false">
+        <common:Name xml:lang="en">SDMX Agency Scheme</common:Name>
+        <structure:Agency id="SDMX"><common:Name xml:lang="en">SDMX</common:Name></structure:Agency>
+        <structure:Agency id="STC"><common:Name xml:lang="en">Statistics Canada</common:Name></structure:Agency>
+        <structure:Agency id="CA1"><common:Name xml:lang="en">Canada</common:Name></structure:Agency>
+      </structure:AgencyScheme>
+    </structure:OrganisationSchemes>
+  </message:Structures>
+</message:Structure>

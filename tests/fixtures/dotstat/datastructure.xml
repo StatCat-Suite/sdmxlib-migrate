@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<message:Structure xmlns:message="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:structure="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:common="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">
+  <message:Header><message:ID>FIXTURE</message:ID><message:Test>true</message:Test><message:Prepared>2026-11-25T00:00:00Z</message:Prepared><message:Sender id="FIXTURE" /></message:Header>
+  <message:Structures>
+    <structure:DataStructures>
+      <structure:DataStructure id="DSD_A" agencyID="STC" version="1.0" isFinal="true">
+        <common:Annotations><common:Annotation id="METADATA"><common:AnnotationTitle>urn:sdmx:org.sdmx.infomodel.metadatastructure.MetadataStructure=STC:MSD_A(1.0)</common:AnnotationTitle><common:AnnotationType>METADATA</common:AnnotationType></common:Annotation></common:Annotations>
+        <common:Name xml:lang="en">DSD_A</common:Name>
+        <structure:DataStructureComponents>
+          <structure:DimensionList id="DimensionDescriptor">
+            <structure:Dimension id="DIM" position="1"><structure:ConceptIdentity><Ref id="DIM" maintainableParentID="CS_A" maintainableParentVersion="1.0" agencyID="STC" package="conceptscheme" class="Concept" /></structure:ConceptIdentity><structure:LocalRepresentation><structure:Enumeration><Ref id="CL_B" version="1.1" agencyID="STC" package="codelist" class="Codelist" /></structure:Enumeration></structure:LocalRepresentation></structure:Dimension>
+            <structure:TimeDimension id="TIME_PERIOD" position="2"><structure:ConceptIdentity><Ref id="TIME_PERIOD" maintainableParentID="CS_A" maintainableParentVersion="1.0" agencyID="STC" package="conceptscheme" class="Concept" /></structure:ConceptIdentity><structure:LocalRepresentation><structure:TextFormat textType="ObservationalTimePeriod" /></structure:LocalRepresentation></structure:TimeDimension>
+          </structure:DimensionList>
+          <structure:MeasureList id="MeasureDescriptor"><structure:PrimaryMeasure id="OBS_VALUE"><structure:ConceptIdentity><Ref id="OBS_VALUE" maintainableParentID="CS_A" maintainableParentVersion="1.0" agencyID="STC" package="conceptscheme" class="Concept" /></structure:ConceptIdentity></structure:PrimaryMeasure></structure:MeasureList>
+        </structure:DataStructureComponents>
+      </structure:DataStructure>
+      <structure:DataStructure id="DSD_B" agencyID="STC" version="1.0" isFinal="true">
+        
+        <common:Name xml:lang="en">DSD_B</common:Name>
+        <structure:DataStructureComponents>
+          <structure:DimensionList id="DimensionDescriptor">
+            <structure:Dimension id="DIM" position="1"><structure:ConceptIdentity><Ref id="DIM" maintainableParentID="CS_A" maintainableParentVersion="1.0" agencyID="STC" package="conceptscheme" class="Concept" /></structure:ConceptIdentity><structure:LocalRepresentation><structure:Enumeration><Ref id="CL_T" version="1.0" agencyID="TEST" package="codelist" class="Codelist" /></structure:Enumeration></structure:LocalRepresentation></structure:Dimension>
+            <structure:TimeDimension id="TIME_PERIOD" position="2"><structure:ConceptIdentity><Ref id="TIME_PERIOD" maintainableParentID="CS_A" maintainableParentVersion="1.0" agencyID="STC" package="conceptscheme" class="Concept" /></structure:ConceptIdentity><structure:LocalRepresentation><structure:TextFormat textType="ObservationalTimePeriod" /></structure:LocalRepresentation></structure:TimeDimension>
+          </structure:DimensionList>
+          <structure:MeasureList id="MeasureDescriptor"><structure:PrimaryMeasure id="OBS_VALUE"><structure:ConceptIdentity><Ref id="OBS_VALUE" maintainableParentID="CS_A" maintainableParentVersion="1.0" agencyID="STC" package="conceptscheme" class="Concept" /></structure:ConceptIdentity></structure:PrimaryMeasure></structure:MeasureList>
+        </structure:DataStructureComponents>
+      </structure:DataStructure>
+    </structure:DataStructures>
+  </message:Structures>
+</message:Structure>

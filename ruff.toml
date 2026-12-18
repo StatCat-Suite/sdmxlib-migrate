@@ -1,0 +1,77 @@
+# Governance: everything on — stable AND preview rules — then subtract, with a
+# written reason per subtraction. A subtraction without a reason is a defect.
+#
+# NOT `fix = true`: a config-level fix flag means every bare `ruff check`
+# rewrites the working tree. Fixing is opt-in through `just fmt`.
+indent-width = 4
+line-length = 120
+target-version = "py314"
+# Preview rules are on (with `explicit-preview-rules = false` below, `ALL`
+# includes them). A preview rule that churns between ruff releases is caught
+# by the pinned ruff range in pyproject.toml, not by leaving it off.
+preview = true
+
+[format]
+docstring-code-format = true
+docstring-code-line-length = 88
+indent-style = "space"
+line-ending = "lf"
+quote-style = "double"
+skip-magic-trailing-comma = false
+
+[lint]
+select = ["ALL"]
+explicit-preview-rules = false
+ignore = [
+  # ── Mutually exclusive pairs: one of each must go ─────────────────────────
+  "incorrect-blank-line-before-class", # D203 — conflicts with D211 (google style)
+  "multi-line-summary-second-line", # D213 — conflicts with D212 (google style)
+
+  # ── Formatter conflicts (ruff's own documented list) ──────────────────────
+  "missing-trailing-comma", # COM812
+  "single-line-implicit-string-concatenation", # ISC001
+
+  # ── Conflicts with pyrefly ────────────────────────────────────────────────
+  # PLC1901 wants `if not text:`; pyrefly's `implicit-bool` (preset all)
+  # forbids it. The type checker's rule is the stronger one — it catches an
+  # Optional or empty container tested as a bool — so the style rule goes.
+  "compare-to-empty-string", # PLC1901
+
+  # ── Obsolete on 3.14 ──────────────────────────────────────────────────────
+  # PEP 649/749 lazy annotations make `from __future__ import annotations`
+  # pointless, and moving imports under TYPE_CHECKING breaks the libraries
+  # that evaluate annotations at runtime: typer reads parameter annotations to
+  # build the CLI, msgspec and attrs read field annotations to build types.
+  "FA",
+  "TC",
+
+  # ── Not a convention here ─────────────────────────────────────────────────
+  "missing-copyright-notice", # CPY001 — LICENSE covers the repository
+]
+
+[lint.flake8-builtins]
+# `id` is what the SDMX information model calls an identifier.
+builtins-ignorelist = ["id"]
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[lint.flake8-pytest-style]
+fixture-parentheses = false
+mark-parentheses = false
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.isort]
+known-first-party = ["sdmxlib_migrate"]
+required-imports = []
+
+[lint.per-file-ignores]
+# Tests: `assert` is the mechanism; literal expectations are the point of a
+# test; a test's name is its docstring (D1, the undocumented-* group); a test
+# may import a module's private helper to pin it.
+"tests/**/*.py" = ["assert", "magic-value-comparison", "D1", "import-private-name"]

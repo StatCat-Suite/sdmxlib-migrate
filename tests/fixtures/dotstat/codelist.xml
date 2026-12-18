@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<message:Structure xmlns:message="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:structure="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:common="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">
+  <message:Header><message:ID>FIXTURE</message:ID><message:Test>true</message:Test><message:Prepared>2026-11-25T00:00:00Z</message:Prepared><message:Sender id="FIXTURE" /></message:Header>
+  <message:Structures>
+    <structure:Codelists>
+      <structure:Codelist id="CL_A" agencyID="STC" version="1.0" isFinal="true">
+        <common:Annotations><common:Annotation><common:AnnotationType>NOT_DISPLAYED</common:AnnotationType></common:Annotation></common:Annotations>
+        <common:Name xml:lang="en">Numeric parents</common:Name>
+        <structure:Code id="1"><common:Annotations><common:Annotation><common:AnnotationTitle>1</common:AnnotationTitle><common:AnnotationType>ORDER</common:AnnotationType></common:Annotation></common:Annotations><common:Name xml:lang="en">One</common:Name></structure:Code>
+        <structure:Code id="2"><common:Name xml:lang="en">2</common:Name><structure:Parent><Ref id="1" /></structure:Parent></structure:Code>
+      </structure:Codelist>
+      <structure:Codelist id="CL_Q" agencyID="CA1.QOL" version="1.0" isFinal="false"><common:Name xml:lang="en">CL_Q</common:Name><structure:Code id="A"><common:Name xml:lang="en">A</common:Name></structure:Code></structure:Codelist>
+      <structure:Codelist id="CL_T" agencyID="TEST" version="1.0" isFinal="true"><common:Name xml:lang="en">CL_T</common:Name><structure:Code id="A"><common:Name xml:lang="en">A</common:Name></structure:Code></structure:Codelist>
+      <structure:Codelist id="CL_mixed" agencyID="STC" version="1.0" isFinal="true"><common:Name xml:lang="en">CL_mixed</common:Name><structure:Code id="A"><common:Name xml:lang="en">A</common:Name></structure:Code></structure:Codelist>
+      <structure:Codelist id="CL_low" agencyID="STC" version="1.0" isFinal="true"><common:Name xml:lang="en">CL_low</common:Name><structure:Code id="A"><common:Name xml:lang="en">A</common:Name></structure:Code></structure:Codelist>
+      <structure:Codelist id="CL_LOW" agencyID="STC" version="1.0" isFinal="true"><common:Name xml:lang="en">CL_LOW</common:Name><structure:Code id="A"><common:Name xml:lang="en">A</common:Name></structure:Code></structure:Codelist>
+      <structure:Codelist id="CL_NONAME" agencyID="STC" version="1.0" isFinal="true"><structure:Code id="A"><common:Name xml:lang="en">A</common:Name></structure:Code></structure:Codelist>
+      <structure:Codelist id="CL_B" agencyID="STC" version="1.0" isFinal="true"><common:Name xml:lang="en">B</common:Name><structure:Code id="X"><common:Name xml:lang="en">X</common:Name></structure:Code><structure:Code id="Y"><common:Name xml:lang="en">Y</common:Name></structure:Code></structure:Codelist>
+      <structure:Codelist id="CL_B" agencyID="STC" version="1.1" isFinal="true"><common:Name xml:lang="en">B</common:Name><structure:Code id="X"><common:Name xml:lang="en">X</common:Name></structure:Code></structure:Codelist>
+    </structure:Codelists>
+  </message:Structures>
+</message:Structure>

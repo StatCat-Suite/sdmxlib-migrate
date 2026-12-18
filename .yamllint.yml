@@ -1,0 +1,25 @@
+# https://yamllint.readthedocs.io/en/stable/configuration.html
+extends: default
+
+ignore: .venv/
+
+rules:
+  # Workflow files have long lines (pinned action SHAs with their versions)
+  line-length:
+    max: 150
+    level: warning
+
+  # Don't require --- at the top of every file
+  document-start: disable
+
+  # Only true/false are acceptable YAML booleans; check-keys: false avoids
+  # flagging YAML keys that look like booleans (e.g. on: in anchors)
+  truthy:
+    allowed-values: ["true", "false"]
+    check-keys: false
+
+  # Single space before inline comments is fine; require-starting-space: false
+  # allows decorative #--- section dividers without a space after #
+  comments:
+    min-spaces-from-content: 1
+    require-starting-space: false

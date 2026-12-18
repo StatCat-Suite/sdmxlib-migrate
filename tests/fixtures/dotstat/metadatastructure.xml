@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<message:Structure xmlns:message="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:structure="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:common="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">
+  <message:Header><message:ID>FIXTURE</message:ID><message:Test>true</message:Test><message:Prepared>2026-11-25T00:00:00Z</message:Prepared><message:Sender id="FIXTURE" /></message:Header>
+  <message:Structures>
+    <structure:MetadataStructures>
+      <structure:MetadataStructure id="MSD_A" agencyID="STC" version="1.0" isFinal="false">
+        <common:Name xml:lang="en">Footnotes</common:Name>
+        <structure:MetadataStructureComponents>
+          <structure:MetadataTarget id="Target">
+            <structure:IdentifiableObjectTarget id="IdentifiableObjectTarget" objectType="Dataflow">
+              <structure:LocalRepresentation><structure:TextFormat textType="IdentifiableReference" /></structure:LocalRepresentation>
+            </structure:IdentifiableObjectTarget>
+          </structure:MetadataTarget>
+          <structure:ReportStructure id="Report">
+            <structure:MetadataAttribute id="FN" minOccurs="0" maxOccurs="unbounded" isPresentational="false">
+              <structure:ConceptIdentity><Ref id="FN" maintainableParentID="FN_CONCEPTS" maintainableParentVersion="1.0" agencyID="STC" package="conceptscheme" class="Concept" /></structure:ConceptIdentity>
+            </structure:MetadataAttribute>
+            <structure:MetadataTarget><Ref id="Target" /></structure:MetadataTarget>
+          </structure:ReportStructure>
+        </structure:MetadataStructureComponents>
+      </structure:MetadataStructure>
+    </structure:MetadataStructures>
+  </message:Structures>
+</message:Structure>

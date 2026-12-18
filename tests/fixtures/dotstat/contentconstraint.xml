@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<message:Structure xmlns:message="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:structure="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:common="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">
+  <message:Header><message:ID>FIXTURE</message:ID><message:Test>true</message:Test><message:Prepared>2026-11-25T00:00:00Z</message:Prepared><message:Sender id="FIXTURE" /></message:Header>
+  <message:Structures>
+    <structure:Constraints>
+      <structure:ContentConstraint id="CR_A" agencyID="STC" version="1.0" isFinal="false" type="Actual">
+        <common:Name xml:lang="en">Availability</common:Name>
+        <structure:ConstraintAttachment><structure:Dataflow><Ref id="DF_A" version="1.0" agencyID="STC" package="datastructure" class="Dataflow" /></structure:Dataflow></structure:ConstraintAttachment>
+        <structure:CubeRegion include="true"><common:KeyValue id="FREQ"><common:Value>M</common:Value></common:KeyValue></structure:CubeRegion>
+      </structure:ContentConstraint>
+    </structure:Constraints>
+  </message:Structures>
+</message:Structure>

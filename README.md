@@ -1,0 +1,234 @@
+# sdmxlib-migrate
+
+Migrate an SDMX catalogue to a target: SDMX 3.0, and a registry such as the
+Fusion Metadata Registry (FMR). It is the workflow around
+[sdmxlib](https://github.com/StatCat-Suite/sdmxlib)'s migration planner
+(`sl.migration`): read every structure a source holds, plan what the target
+changes for it, let the people who own it decide what needs a person, apply
+those answers, and take the result to the registry.
+
+Status: alpha. Built for .Stat Suite data spaces moving from SDMX 2.1 (NSI)
+to FMR, and works with any SDMX REST 2.1 source.
+
+## The flow
+
+```
+pull ──► assess ──► answer ──► apply ──► deploy
+ │         │          │          │          │
+ │         │          │          │          └─ dry run against the FMR, then load and read back
+ │         │          │          └─ structures for the target, the archive, the rename map
+ │         │          └─ the decisions workbook (Excel) or answers file (TOML)
+ │         └─ sdmxlib's plan: automatic changes, decisions, what blocks
+ └─ a byte-faithful copy of every structure the source holds
+```
+
+- **pull** keeps exactly what the source served, with a digest per file, so
+  every later step can be re-run from it.
+- **assess** plans the migration with sdmxlib and writes one decisions
+  workbook per source: policies (one answer for every artefact a rule finds),
+  per-artefact decisions, the automatic changes, and what is blocked and why.
+- **answer** in the workbook, or in a TOML answers file you can review in a
+  pull request. `answers-catalogue.toml` answers once for every source.
+- **apply** rebuilds the plan with the answers and writes the migrated
+  structures, an archive of what was left out, and the **rename map**: each
+  source URN with its URN in the target.
+- **deploy** compares with what the target FMR holds, asks you to confirm,
+  loads, and reads everything back to check FMR kept what was sent.
+- **verify** is sdmxlib's own conformance check against a local FMR: does FMR
+  do what sdmxlib predicts?
+
+## Install
+
+Needs Python 3.14 and [uv](https://docs.astral.sh/uv/); Docker for the local
+FMR, and [just](https://just.systems/) for its recipes.
+
+```bash
+uv tool install git+https://github.com/StatCat-Suite/sdmxlib-migrate
+sdmxlib-migrate --help
+```
+
+## A worked example
+
+[`examples/`](examples) migrates SIS-CC's public .Stat Suite demo space to
+FMR 12.5.0. Copy the two files beside your work, as `sources.toml` and
+`agencies.toml`, or point at them with `-c examples/sources.toml`.
+
+```bash
+sdmxlib-migrate pull -c examples/sources.toml     # data/raw/siscc-demo/<when>/
+sdmxlib-migrate assess -c examples/sources.toml   # data/assess/<run>/decisions-siscc-demo.xlsx
+```
+
+The demo space holds about 3,100 artefacts. Assessing it gives some 2,000
+decisions, 4,200 automatic changes, and a list of what blocks: among them
+the 45 agencies FMR must declare, which the demo does not name. Name them in
+`agencies.toml`, answer the workbook, then:
+
+```bash
+sdmxlib-migrate answers data/assess/<run>/decisions-siscc-demo.xlsx -c examples/sources.toml
+sdmxlib-migrate apply data/assess/<run>/answers-siscc-demo.toml -c examples/sources.toml
+```
+
+(On 2026-12-18 the demo's own NSI failed to serve one hierarchical
+codelist. `pull` reports it and exits non-zero; `assess` lists it as a
+blocked finding.)
+
+## Assessing
+
+```bash
+sdmxlib-migrate pull siscc-demo
+sdmxlib-migrate assess siscc-demo
+```
+
+`assess` writes `data/assess/<run>/decisions-<source>.xlsx` and
+`summary.json`. The run id names the pulls, the sdmxlib version and the
+target it was computed from, so the same inputs give the same run. After a
+new pull, carry the answers already given into the new workbooks:
+
+```bash
+sdmxlib-migrate assess --from data/assess/<previous run>
+```
+
+## The answers file
+
+Owners answer in the workbook; the answers are kept as text, to review in a
+pull request and commit with the deployment:
+
+```bash
+sdmxlib-migrate answers data/assess/<run>/decisions-siscc-demo.xlsx
+# writes answers-siscc-demo.toml beside it
+```
+
+`answers-<source>.toml` is keyed as the workbook is: each policy and
+question by key, with `choice` (an option id, or `follow-policy`),
+`decided_by` and `notes`, and `held_back`, the automatic changes not to
+apply. Each entry is commented with what was asked and what it offers, and
+each open one is commented out: uncomment it and give its choice to answer
+without Excel. `apply`, `deploy` and `assess --from` take either; when a
+directory holds both for a source and they answer differently, `assess
+--from` refuses rather than pick one.
+
+## Answering once for every source
+
+Sources share artefacts: a design space and its release space, a shared
+space that others reference. Answered differently in two workbooks, one
+artefact gets two identities. `answers-catalogue.toml`, beside the sources
+file, answers once for all: keyed as a source's answers file is, less the
+`<source>:` that begins each key (`version.non-final:policy`,
+`fmr.id-case@urn:…`). Each source inherits what it does not answer itself:
+its own answer to a question first, then the catalogue's, then its own
+policy, then the catalogue's. Workbooks are written with what is inherited
+filled in; what reads back as the catalogue's is never exported as the
+source's own.
+
+```bash
+sdmxlib-migrate catalogue --from data/assess
+```
+
+reads every source together and reports the questions asked in more than
+one (and where their answers differ), the artefacts held by more than one
+source with different content (with `sl.diff`'s paths), and catalogue
+entries no source asks any more. It also writes `answers-catalogue.toml`
+with every shared question it does not yet answer commented out, to fill
+and copy beside the sources file.
+
+An artefact held differently blocks only where one registry receives two of
+the sources that hold it: each `[registries.<name>]` may list its `sources`
+(every source when left out), and `deploy` refuses a source its registry
+does not receive.
+
+## Applying the answers
+
+```bash
+sdmxlib-migrate apply data/assess/<run>/decisions-siscc-demo.xlsx
+sdmxlib-migrate apply answers-siscc-demo.toml       # the same, from the answers file
+```
+
+It refuses while a question is open, or an agency sdmxlib must declare has
+no name in agencies.toml, or the answers were given for another run, target
+or sdmxlib, naming every entry; otherwise it writes
+`data/apply/<run>/<source>/structures/` (one SDMX-ML file per artefact, in the
+target's version), `archive/`, `apply.json` (every artefact's fate and
+why), and the **rename map**: `renames.csv` and `renames.json`, each source
+URN with the URN the target registry holds it under (what sdmxlib migrated
+it to, then what FMR does to that: it upper-cases ids), which parts of its
+identity changed, or why it was left out; the JSON adds a summary by agency
+and class. When a data space's structures move and its data stays, this is
+what re-links the data and re-points every consumer holding a URN or a
+`flowRef`.
+
+## Deploying
+
+```bash
+just deploy data/assess/<run>/decisions-siscc-demo.xlsx           # to the local FMR
+sdmxlib-migrate deploy <answers> --to staging                     # a name under [registries]
+```
+
+First a dry run, which writes nothing: each artefact is looked up where the
+FMR would hold it, and found new, identical (differing only as sdmxlib
+predicts FMR to), changed, or unread; it goes in
+`data/deploy/<run>/<source>/<to>/dry-run.json`. Then it asks for the FMR's
+name to be typed (or `--confirm <name>`), loads, and reads back as `verify`
+does.
+
+The local FMR is replaced in. Any other FMR is only **added to**: only what
+it does not hold is sent, and nothing it holds is replaced; what differs is
+reported for a person to settle. Sending part of a migration needs
+[sdmxlib#625](https://github.com/StatCat-Suite/sdmxlib/issues/625), so until
+then a deploy to a shared FMR stops at its dry run.
+
+## Verifying sdmxlib against a local FMR
+
+The strong test of sdmxlib's FMR rules: load a source and see whether FMR
+does what sdmxlib predicted. This tests sdmxlib, not a migration.
+
+```bash
+echo 'FMR_PASSWORD=password' > .env   # the container's default; .env is gitignored
+just fmr-up
+just verify siscc-demo                 # report in data/verify/<source>@<pull>/load~fmr-<version>.json
+sdmxlib-migrate verify siscc-demo --keep   # also send what FMR is predicted to refuse
+```
+
+It migrates the source at sdmxlib's recommendations, sends it with sdmxlib's
+`FmrRegistry.submit`, reads each artefact back as SDMX 3.0, and reports
+FMR's verdicts, what it changed (`sl.diff`), and which of sdmxlib's
+predictions were wrong. An agency with no name in agencies.toml is left out,
+with what it maintains. It replaces what FMR holds, so it refuses an FMR
+that is not on this machine.
+
+## The sources file
+
+`sources.toml` names the sources to migrate, what they migrate to, the local
+FMR (`[fmr]`), and the FMRs deployed to (`[registries.<name>]`, each with
+`url`, `user`, `credential_env` and optionally `sources`). Beside it,
+`agencies.toml` holds the names of the agencies sdmxlib declares, which a
+source does not always publish: decisions, not sources, so they are kept
+apart. See [`examples/`](examples) for both, commented.
+
+A source with no profile is read as SDMX alone. `profile = "dotstat"` adds
+what .Stat Suite does beyond it: a 501 from NSI means none held, a DSD's
+`METADATA` annotation references its MSD, and each annotation type in use is
+reported, since .Stat acts on several. Credentials stay out of the file: it
+names the environment variable that holds each one, and the values go in
+`.env` (gitignored), which `just` loads.
+
+```bash
+sdmxlib-migrate sources
+```
+
+## The local FMR
+
+```bash
+just fmr-up      # start it (127.0.0.1:8180) and wait until it answers
+sdmxlib-migrate fmr info
+just fmr-down    # stop it; `just fmr-reset` also discards what was loaded
+```
+
+`verify` never goes to a shared or production FMR: it replaces what an
+agency maintains there, and `deploy` only adds to one. The image is pinned
+exactly in `deploy/fmr/compose.yaml` (override with `FMR_IMAGE`). FMR is
+free to use under the BIS SDMX Community Tools Public License.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under
+[Apache-2.0](LICENSE).

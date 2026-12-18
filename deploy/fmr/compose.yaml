@@ -1,0 +1,16 @@
+# A local Fusion Metadata Registry: the load target for testing. Never point
+# the load commands at a shared or production FMR — loading replaces what an
+# agency maintains there.
+#
+# The image bundles its own MySQL. Policy: track the newest FMR release, as
+# the closest to what .Stat will run; but pin it exactly, so a recorded result
+# says which FMR made it. Bump the tag (and re-run `just verify`) when a release lands.
+# The admin account is root / password unless changed in FMR's UI.
+name: sdmxlib-migrate
+services:
+  fmr:
+    image: ${FMR_IMAGE:-sdmxio/fmr-mysql:12.5.0}
+    # 8180, not FMR's 8080: the local .Stat dev stack's Keycloak holds 8080.
+    ports:
+      - "127.0.0.1:${FMR_PORT:-8180}:8080"
+    restart: unless-stopped

@@ -1,0 +1,11 @@
+# Agency names: decisions, kept apart from the sources. SDMX requires a name for
+# every agency an agency scheme declares, and a registry finds a maintainer in its
+# parent's scheme, so the migration declares each agency that maintains something;
+# a source does not always publish their names. Keys are an agency as a maintainer
+# spells it (`ABS`, `CA1.QOL`), or an agency scheme (`CA1:AGENCIES`); values name it
+# by language. An agency with no name here blocks `apply`; `assess` lists each one
+# ("agency.unnamed"), and `verify` leaves out what it maintains.
+#
+# Copy it beside your sources.toml as agencies.toml.
+
+"ABS" = { en = "Australian Bureau of Statistics" }

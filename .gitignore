@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+*.egg-info
+.venv
+
+# Tool caches and reports
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Resolved fresh, as a user's install is (as sdmxlib does)
+uv.lock
+
+# Local secrets: tokens and the FMR password (see sources.toml)
+.env
+.envrc
+
+# Pulls, runs and reports: large, and specific to the day they were made.
+data/
+
+# Claude Code: shared settings are tracked; per-developer grants are not.
+.claude/settings.local.json

@@ -1,0 +1,268 @@
+"""Load a migration into the local FMR, read it back, and check sdmxlib's predictions.
+
+The load is the strong test of the plan, not its source. `sl.FmrRegistry.submit`
+sends each artefact alone, in an order each can load in, and reports FMR's
+verdict on each. Every artefact sent is then read back with sdmxlib and
+compared with what was sent (`sl.diff`), since a 200 is not proof. An
+artefact FMR accepted that cannot be read back is recorded as such
+(`unread`), and the load goes on.
+
+Each artefact is scored against what sdmxlib expects FMR to do with it
+(`Applied.expected`): accept it; refuse it; or hold it under another URN, such
+as its id upper-cased. A refusal FMR gives because it refused something the
+artefact references *follows* that one (`SubmissionResult.follows`), and is
+scored by it. A difference on reading back that no rule predicted is a
+candidate rule for sdmxlib's FMR target.
+"""
+
+from collections import Counter
+from collections.abc import Iterator, Mapping
+from datetime import datetime
+from enum import StrEnum
+
+import httpx2
+import msgspec
+import sdmxlib as sl
+
+from sdmxlib_migrate.apply import Migration
+from sdmxlib_migrate.fmr import Connection, FmrError, Write
+
+_ID = ".id"
+#: sdmxlib's issue for sending only some of a message: what adding to a shared FMR needs.
+ISSUE_SUBMIT_ONLY = "https://github.com/StatCat-Suite/sdmxlib/issues/625"
+
+
+class Prediction(StrEnum):
+    """What sdmxlib expects FMR to do with one artefact (`sl.migration.Expected.verdict`)."""
+
+    ACCEPTED = "accepted"
+    REFUSED = "refused"
+    HELD = "held"
+    """Accepted under another URN, such as its id upper-cased."""
+
+
+class Verdict(StrEnum):
+    """What FMR made of one artefact (`sl.SubmissionResult.status`)."""
+
+    ACCEPTED = "accepted"
+    UNCHANGED = "unchanged"
+    """FMR already held it as sent."""
+    REFUSED = "refused"
+
+
+class Loaded(msgspec.Struct, frozen=True, kw_only=True):
+    """One artefact's load."""
+
+    urn: str
+    predicted: Prediction
+    verdict: Verdict | None
+    """None when not sent: SDMX 3.0 has no place for its class."""
+    reason: str = ""
+    held: bool = False
+    held_urn: str | None = None
+    """The URN FMR holds it under, when that is not the one sent."""
+    expected_urn: str | None = None
+    """The URN sdmxlib expects FMR to hold it under, when that is not the one sent."""
+    differences: dict[str, str] = msgspec.field(default_factory=dict)
+    """`sl.diff`'s paths, each member named (`ids=True`), sent against held."""
+    unpredicted: dict[str, str] = msgspec.field(default_factory=dict)
+    """The differences no rule predicted (`unpredicted`)."""
+    read_back: dict[str, str] = msgspec.field(default_factory=dict)
+    """The paths sdmxlib expects FMR to change, seen on reading back, each with its rule."""
+    follows: str | None = None
+    """The artefact refused in the same load whose refusal FMR names as this one's reason."""
+    unread: str = ""
+    """Why it could not be read back, when FMR accepted it and the read failed."""
+
+    @property
+    def agrees(self) -> bool:
+        """Whether FMR did what the migration predicted.
+
+        A refusal that only follows another one (FMR could not resolve a
+        reference to an artefact it refused) agrees: the prediction to check is
+        that one's.
+        """
+        if self.follows is not None:
+            return True
+        match self.predicted:
+            case Prediction.REFUSED:
+                return self.verdict is Verdict.REFUSED
+            case Prediction.HELD:
+                return self.held and self.held_urn == self.expected_urn
+            case Prediction.ACCEPTED:
+                # An artefact accepted but not read back agrees on FMR's verdict; `unread` says the rest.
+                read = self.held or self.unread != ""
+                return self.verdict is None or (self.verdict is not Verdict.REFUSED and read and self.held_urn is None)
+
+
+def unpredicted(differences: Mapping[str, str], expected: sl.migration.Expected | None) -> dict[str, str]:
+    """The differences on reading back that no rule predicted.
+
+    Args:
+        differences: `sl.diff(sent, held, ids=True)` for one artefact.
+        expected: What sdmxlib expects FMR to do with it, if anything.
+
+    Returns:
+        Each difference no `read_back` change covers (`Expected.covers`), but a
+        held artefact's changed id, which its verdict predicts.
+    """
+    if expected is None:
+        return dict(differences)
+    held = expected.verdict == Prediction.HELD
+    return {
+        path: example
+        for path, example in differences.items()
+        if not expected.covers(path) and not (held and path.endswith(_ID))
+    }
+
+
+class LoadReport(msgspec.Struct, frozen=True, kw_only=True):
+    """What loading one migration into FMR came to."""
+
+    source: str
+    run: str
+    sdmxlib: str
+    fmr: str
+    started: datetime
+    artefacts: tuple[Loaded, ...]
+
+
+def as_written(artefact: sl.MaintainableArtefact, target: sl.migration.Target) -> sl.MaintainableArtefact:
+    """What is sent, read back from the SDMX-ML sdmxlib writes for it.
+
+    So a difference from what FMR holds is FMR's, not what the writer leaves out (`msd.target-layer`).
+
+    Args:
+        artefact: A migrated artefact.
+        target: The target it was migrated for.
+
+    Returns:
+        It, as written and read again.
+
+    Raises:
+        TypeError: When sdmxlib's own one-artefact message does not read back as one artefact.
+    """
+    message = sl.StructureMessage.containing(artefact)
+    written = sl.to_xml(message, version=target.version, validate=False, allow=target.allow)
+    message = sl.read(written)
+    if not isinstance(message, sl.StructureMessage) or len(message.all_artefacts()) != 1:
+        msg = f"{artefact.urn}: sdmxlib's own one-artefact message did not read back as one artefact"
+        raise TypeError(msg)
+    return message.all_artefacts()[0]
+
+
+def _read_back(registry: sl.SupportsGet, urn: str) -> tuple[sl.MaintainableArtefact | None, str]:
+    # What FMR holds under `urn`, or why it could not be read.
+    try:
+        found = registry.get(sl.SdmxUrn.parse(urn))
+    except (httpx2.HTTPError, sl.RegistryUnavailable) as err:
+        return None, str(err).splitlines()[0]
+    return (found, "") if isinstance(found, sl.MaintainableArtefact) else (None, "")
+
+
+def load(migration: Migration, fmr: Connection, *, sdmxlib: str, started: datetime) -> LoadReport:
+    """Send a migration to a local FMR, replacing what it holds, and read every artefact back.
+
+    Args:
+        migration: What `migrate` made.
+        fmr: A local FMR (`fmr.connect`), open.
+        sdmxlib: sdmxlib's version, for the report.
+        started: When the load began.
+
+    Returns:
+        The report.
+
+    Raises:
+        FmrError: When the FMR is only added to (`Write.APPEND`): sending
+            only what it does not hold needs sdmxlib#625.
+    """
+    if fmr.write is Write.APPEND:
+        msg = (
+            "an FMR that is not on this machine is only added to, and sending only what it does not hold "
+            f"needs {ISSUE_SUBMIT_ONLY}; deploy's dry run says what that would be"
+        )
+        raise FmrError(msg)
+    sent = {str(artefact.urn): artefact for artefact in migration.message.all_artefacts()}
+    submitted = fmr.registry.submit(migration.message, target=migration.target, action=fmr.write.action)
+    results = {result.urn: result for result in submitted.results}
+    loaded: list[Loaded] = []
+    for urn, artefact in sent.items():
+        expected = migration.expected.get(urn)
+        predicted = Prediction.ACCEPTED if expected is None else Prediction(expected.verdict)
+        read_back = {} if expected is None else {change.path: change.rule for change in expected.read_back}
+        expected_urn = None if expected is None else expected.held
+        result = results.get(urn)
+        if result is None:
+            loaded.append(Loaded(urn=urn, predicted=predicted, verdict=None, reason="not sent: SDMX 3.0 has no place"))
+            continue
+        verdict = Verdict(result.status)
+        asked = urn if result.held is None else result.held
+        held, unread = (None, "") if verdict is Verdict.REFUSED else _read_back(fmr.registry, asked)
+        differences = {} if held is None else sl.diff(as_written(artefact, migration.target), held, ids=True)
+        loaded.append(
+            Loaded(
+                urn=urn,
+                predicted=predicted,
+                verdict=verdict,
+                reason="" if result.reason is None else result.reason,
+                held=held is not None,
+                held_urn=result.held,
+                expected_urn=expected_urn,
+                differences=differences,
+                unpredicted=unpredicted(differences, expected),
+                read_back=read_back,
+                follows=result.follows,
+                unread=unread,
+            )
+        )
+    return LoadReport(
+        source=migration.report.source,
+        run=migration.report.run,
+        sdmxlib=sdmxlib,
+        fmr=fmr.version,
+        started=started,
+        artefacts=tuple(loaded),
+    )
+
+
+def report_lines(report: LoadReport) -> Iterator[str]:
+    """A readable summary of a load.
+
+    Args:
+        report: The load.
+
+    Yields:
+        One line each.
+    """
+    artefacts = report.artefacts
+    verdicts = Counter("not sent" if a.verdict is None else str(a.verdict) for a in artefacts)
+    order = [*(str(v) for v in Verdict), "not sent"]
+    yield f"{report.source} into FMR {report.fmr}: {len(artefacts)} artefacts; " + ", ".join(
+        f"{verdicts[name]} {name}" for name in order if verdicts[name] > 0
+    )
+    held = sum(1 for a in artefacts if a.held)
+    identical = sum(1 for a in artefacts if a.held and len(a.differences) == 0)
+    yield f"  held {held}; identical to what was sent {identical}"
+    unread = [a for a in artefacts if a.unread != ""]
+    if len(unread) > 0:
+        yield f"  accepted but not read back: {len(unread)}"
+        for a in unread[:5]:
+            yield f"    {a.urn.split('=', 1)[1]}: {a.unread[:160]}"
+    wrong = [a for a in artefacts if not a.agrees]
+    yield f"  sdmxlib's predictions: {len(artefacts) - len(wrong)} of {len(artefacts)} right"
+    following = sum(1 for a in artefacts if a.follows is not None)
+    if following > 0:
+        yield f"    of which refused only because what they reference was refused: {following}"
+    for a in wrong[:10]:
+        got = "not sent" if a.verdict is None else a.verdict
+        yield f"    predicted {a.predicted}, got {got}: {a.urn.split('=', 1)[1]} {a.reason[:120]}"
+    paths: Counter[str] = Counter()
+    examples: dict[str, str] = {}
+    for a in artefacts:
+        for path, example in a.unpredicted.items():
+            paths[path] += 1
+            _ = examples.setdefault(path, f"{a.urn.split('=', 1)[1]}: {example}")
+    yield f"  FMR changed what no rule predicted, on {len(paths)} paths:"
+    for path, count in paths.most_common():
+        yield f"    {count:4}  {path}"
+        yield f"          e.g. {examples[path][:160]}"

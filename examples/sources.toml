@@ -1,0 +1,31 @@
+# The sources to migrate, what they migrate to, and the FMRs they go to.
+# Parsed by `sdmxlib_migrate.config`: an unknown key is an error, not ignored.
+# Copy it beside your work as sources.toml, or point at it with -c / $SDMXLIB_MIGRATE_CONFIG.
+
+# What every source migrates to. FMR 12.5.0 when left out.
+[target]
+kind = "fmr"            # FMR's recorded rules (sdmxlib's Target.fmr); verify and deploy need this
+release = "12.5.0"
+# kind = "sdmx"         # or an SDMX-ML version alone, for no registry
+# version = "3.0"       # "3.0" or "3.1"
+
+# SIS-CC's public .Stat Suite demo: any SDMX REST 2.1 root will do.
+[[sources]]
+id = "siscc-demo"
+url = "https://nsi-demo-stable.siscc.org/rest"
+profile = "dotstat"     # .Stat Suite's conventions beyond SDMX; leave out for a plain registry
+# token_env = "DEMO_TOKEN"   # an environment variable holding a bearer token, for a source that needs one
+# test_agencies = ["TEST"]   # agencies left out unless answered otherwise
+
+# The local FMR that verify loads into, and deploy --to local rehearses on (`just fmr-up`).
+[fmr]
+url = "http://127.0.0.1:8180"
+user = "root"
+credential_env = "FMR_PASSWORD"   # the container's default is "password"; put it in .env
+
+# FMRs deploy may add to. Never replaced in: only what they do not hold is sent.
+# [registries.staging]
+# url = "https://fmr.example.org"
+# user = "deployer"
+# credential_env = "STAGING_FMR_PASSWORD"
+# sources = ["siscc-demo"]      # the sources it receives; every one when left out

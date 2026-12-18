@@ -1,0 +1,22 @@
+# The only type checker (`just typecheck`, editor LSP).
+#
+# Governance, the same as ruff's: `preset = "all"` turns every error kind on at
+# error severity — including the ones pyrefly ships at `warn` — and anything
+# switched off below carries a written reason and a measured count. A new
+# error kind in the next pyrefly release then arrives as a visible finding
+# instead of silently not running.
+#
+# Keep this at 0 findings. A new one is a real defect, not noise.
+
+python-version = "3.14"
+python-platform = "linux"
+
+search-path = ["src", "."]
+project-includes = ["src", "tests"]
+project-excludes = ["**/__pycache__", "**/.venv"]
+
+preset = "all"
+
+[errors]
+# Nothing is subtracted. Add a line here only with the count it removes and
+# why the rule is wrong for this project, never to make a run pass.
