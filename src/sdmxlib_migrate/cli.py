@@ -45,7 +45,7 @@ from sdmxlib_migrate.config import (
 from sdmxlib_migrate.deploy import dry_run, dry_run_lines
 from sdmxlib_migrate.fmr import Connection, FmrError, FmrUnavailableError, Write, connect, product_info, require_local
 from sdmxlib_migrate.holdings import Holdings, HoldingsError, read_holdings
-from sdmxlib_migrate.load import ISSUE_SUBMIT_ONLY, LoadReport, load, report_lines
+from sdmxlib_migrate.load import LoadReport, load, report_lines
 from sdmxlib_migrate.profiles import conventions
 from sdmxlib_migrate.pull import Outcome, Pull, PullError, latest_pull, load_pull
 from sdmxlib_migrate.pull import pull as pull_source
@@ -570,13 +570,14 @@ def deploy_command(
         for line in dry_run_lines(dry):
             typer.echo(line)
         typer.echo(f"  {path}")
-        if dry.write is Write.APPEND:
-            typer.echo(f"Not sent: adding only what {to} does not hold needs {ISSUE_SUBMIT_ONLY}.")
+        if len(dry.sends) == 0:
+            typer.echo(f"Nothing to send: {to} holds every artefact.")
             return
         if confirm is None and not _confirmed(to, len(dry.sends), fmr.url):
             typer.echo("Stopped; nothing was sent.")
             return
-        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC))
+        only = dry.sends if dry.write is Write.APPEND else None
+        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), only=only)
     _write_load(report, directory)
 
 

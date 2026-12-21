@@ -12,7 +12,7 @@ from sdmxlib_migrate.config import Fmr
 from sdmxlib_migrate.deploy import DryRun, Standing, dry_run, dry_run_lines
 from sdmxlib_migrate.fmr import Connection, ProductInfo, connect
 from sdmxlib_migrate.holdings import read_holdings
-from sdmxlib_migrate.load import load
+from sdmxlib_migrate.load import LoadReport, load
 from tests.fake_fmr import FMR, FakeFmr
 from tests.fixture import NAMES, SOURCE, pull_fixture
 from tests.support import cell, fill
@@ -153,12 +153,39 @@ def test_confirm_must_name_the_same_registry(tmp_path: Path, monkeypatch: pytest
     assert "--confirm 'shared' is not --to 'local'" in output
 
 
-def test_deploy_to_a_shared_fmr_only_dry_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deploy_to_a_shared_fmr_sends_what_it_does_not_hold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeFmr()
-    output = _deploy(tmp_path, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    first, again, last = tmp_path / "first", tmp_path / "again", tmp_path / "last"
+    for directory in (first, again, last):
+        directory.mkdir()
+    output = _deploy(first, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
     assert output.startswith("0\n"), output
     assert "deploying adds: sends the 11 new, and replaces nothing shared holds" in output
-    assert "sdmxlib/issues/625" in output
+    assert fake.submissions == 11
+    held = dict(fake.held)
+    assert len(held) == 11
+    del fake.held[min(held)]
+    output = _deploy(again, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    assert output.startswith("0\n"), output
+    assert "deploying adds: sends the 1 new, and replaces nothing shared holds" in output
+    assert fake.submissions == 12
+    assert fake.held == held
+    (path,) = (again / "deploy").glob("*/fixture/shared/load~fmr-12.5.0.json")
+    report = msgspec.json.Decoder(LoadReport).decode(path.read_bytes())
+    assert [a.agrees for a in report.artefacts] == [True]
+    output = _deploy(last, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    assert output.startswith("0\n"), output
+    assert "Nothing to send: shared holds every artefact." in output
+    assert fake.submissions == 12
+
+
+def test_deploy_to_a_shared_fmr_sends_nothing_unless_the_name_is_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeFmr()
+    output = _deploy(tmp_path, monkeypatch, fake, "--to", "shared", given="\n")
+    assert output.startswith("0\n"), output
+    assert "Stopped; nothing was sent." in output
     assert fake.submissions == 0
 
 
