@@ -16,7 +16,7 @@ candidate rule for sdmxlib's FMR target.
 """
 
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from datetime import datetime
 from enum import StrEnum
 
@@ -28,8 +28,6 @@ from sdmxlib_migrate.apply import Migration
 from sdmxlib_migrate.fmr import Connection, FmrError, Write
 
 _ID = ".id"
-#: sdmxlib's issue for sending only some of a message: what adding to a shared FMR needs.
-ISSUE_SUBMIT_ONLY = "https://github.com/StatCat-Suite/sdmxlib/issues/625"
 
 
 class Prediction(StrEnum):
@@ -160,30 +158,43 @@ def _read_back(registry: sl.SupportsGet, urn: str) -> tuple[sl.MaintainableArtef
     return (found, "") if isinstance(found, sl.MaintainableArtefact) else (None, "")
 
 
-def load(migration: Migration, fmr: Connection, *, sdmxlib: str, started: datetime) -> LoadReport:
-    """Send a migration to a local FMR, replacing what it holds, and read every artefact back.
+def load(
+    migration: Migration, fmr: Connection, *, sdmxlib: str, started: datetime, only: Collection[str] | None = None
+) -> LoadReport:
+    """Send a migration to an FMR and read every artefact sent back.
+
+    A local FMR is sent everything, replacing what it holds. Any other is
+    sent *only* what it does not hold (`FmrRegistry.submit(only=)`), and the
+    report is of those.
 
     Args:
         migration: What `migrate` made.
-        fmr: A local FMR (`fmr.connect`), open.
+        fmr: The FMR (`fmr.connect`), open.
         sdmxlib: sdmxlib's version, for the report.
         started: When the load began.
+        only: The URNs to send, of what the migration holds; None sends
+            every one. What an FMR that is only added to does not hold
+            (`deploy.DryRun.sends`).
 
     Returns:
         The report.
 
     Raises:
-        FmrError: When the FMR is only added to (`Write.APPEND`): sending
-            only what it does not hold needs sdmxlib#625.
+        FmrError: When the FMR is only added to (`Write.APPEND`) and *only*
+            does not say what it does not hold.
     """
-    if fmr.write is Write.APPEND:
+    if fmr.write is Write.APPEND and only is None:
         msg = (
-            "an FMR that is not on this machine is only added to, and sending only what it does not hold "
-            f"needs {ISSUE_SUBMIT_ONLY}; deploy's dry run says what that would be"
+            "an FMR that is not on this machine is only added to, so a load into it names what it does not hold; "
+            "deploy's dry run says what that is"
         )
         raise FmrError(msg)
-    sent = {str(artefact.urn): artefact for artefact in migration.message.all_artefacts()}
-    submitted = fmr.registry.submit(migration.message, target=migration.target, action=fmr.write.action)
+    sent = {
+        str(artefact.urn): artefact
+        for artefact in migration.message.all_artefacts()
+        if only is None or str(artefact.urn) in only
+    }
+    submitted = fmr.registry.submit(migration.message, target=migration.target, action=fmr.write.action, only=only)
     results = {result.urn: result for result in submitted.results}
     loaded: list[Loaded] = []
     for urn, artefact in sent.items():

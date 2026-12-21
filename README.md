@@ -172,9 +172,7 @@ does.
 
 The local FMR is replaced in. Any other FMR is only **added to**: only what
 it does not hold is sent, and nothing it holds is replaced; what differs is
-reported for a person to settle. Sending part of a migration needs
-[sdmxlib#625](https://github.com/StatCat-Suite/sdmxlib/issues/625), so until
-then a deploy to a shared FMR stops at its dry run.
+reported for a person to settle, and the load's report is of what was sent.
 
 ## Verifying sdmxlib against a local FMR
 

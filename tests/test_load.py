@@ -59,6 +59,17 @@ def test_only_a_local_fmr_is_replaced_in(tmp_path: Path) -> None:
     assert fake.submissions == 0
 
 
+def test_a_shared_fmr_is_sent_only_what_is_named(tmp_path: Path) -> None:
+    shared = msgspec.structs.replace(FMR, url="https://fmr.example.ca")
+    migrated = migration(tmp_path)
+    first = str(migrated.message.all_artefacts()[0].urn)
+    fake = FakeFmr()
+    with connect(shared, version="12.5.0", transport=fake.transport()) as fmr:
+        report = load(migrated, fmr, sdmxlib="0.93.0", started=STARTED, only=(first,))
+    assert [a.urn for a in report.artefacts] == [first]
+    assert fake.submissions == 1
+
+
 def test_the_password_must_be_set(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FMR_PASSWORD")
     with pytest.raises(FmrError, match=r"\$FMR_PASSWORD is not set"):

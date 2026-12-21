@@ -8,9 +8,9 @@ and found **new**, **identical** (no difference sdmxlib does not predict FMR
 making, `load.unpredicted`), **changed**, or **unread**. Then, confirmed:
 
 - a local FMR is replaced in, as `verify` does (`Write.REPLACE`);
-- any other FMR is only added to (`Write.APPEND`): the new artefacts alone,
-  and nothing it holds is replaced. Sending only those needs
-  StatCat-Suite/sdmxlib#625, so until then the dry run is as far as it goes.
+- any other FMR is only added to (`Write.APPEND`): the new artefacts alone
+  (`DryRun.sends`, through `FmrRegistry.submit(only=)`), and nothing it holds
+  is replaced.
 """
 
 from collections import Counter
