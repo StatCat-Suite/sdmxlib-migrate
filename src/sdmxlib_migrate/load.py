@@ -133,30 +133,6 @@ class LoadReport(msgspec.Struct, frozen=True, kw_only=True):
     artefacts: tuple[Loaded, ...]
 
 
-def as_written(artefact: sl.MaintainableArtefact, target: sl.migration.Target) -> sl.MaintainableArtefact:
-    """What is sent, read back from the SDMX-ML sdmxlib writes for it.
-
-    So a difference from what FMR holds is FMR's, not what the writer leaves out (`msd.target-layer`).
-
-    Args:
-        artefact: A migrated artefact.
-        target: The target it was migrated for.
-
-    Returns:
-        It, as written and read again.
-
-    Raises:
-        TypeError: When sdmxlib's own one-artefact message does not read back as one artefact.
-    """
-    message = sl.StructureMessage.containing(artefact)
-    written = sl.to_xml(message, version=target.version, validate=False, allow=target.allow)
-    message = sl.read(written)
-    if not isinstance(message, sl.StructureMessage) or len(message.all_artefacts()) != 1:
-        msg = f"{artefact.urn}: sdmxlib's own one-artefact message did not read back as one artefact"
-        raise TypeError(msg)
-    return message.all_artefacts()[0]
-
-
 def _read_back(registry: sl.SupportsGet, urn: str) -> tuple[sl.MaintainableArtefact | None, str]:
     # What FMR holds under `urn`, or why it could not be read.
     try:
@@ -191,7 +167,9 @@ def _loaded(
     verdict = Verdict(result.status)
     asked = urn if result.held is None else result.held
     held, unread = (None, "") if verdict is Verdict.REFUSED else _read_back(registry, asked)
-    differences = {} if held is None else sl.diff(as_written(artefact, migration.target), held, ids=True)
+    # As the target's format carries it, so a difference is FMR's, not what the writer leaves out.
+    written = migration.applied.written(urn)
+    differences = {} if held is None or written is None else sl.diff(written, held, ids=True)
     return Loaded(
         urn=urn,
         predicted=predicted,

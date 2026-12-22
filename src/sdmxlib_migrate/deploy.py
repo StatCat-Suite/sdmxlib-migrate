@@ -29,7 +29,7 @@ from attrs import frozen
 
 from sdmxlib_migrate.apply import Migration
 from sdmxlib_migrate.fmr import Connection, Write
-from sdmxlib_migrate.load import Adding, Prediction, as_written, unpredicted
+from sdmxlib_migrate.load import Adding, Prediction, unpredicted
 
 
 class Standing(StrEnum):
@@ -125,7 +125,7 @@ def _find(artefact: sl.MaintainableArtefact, migration: Migration, registry: sl.
     return _Found(artefact, held, held_urn, reason)
 
 
-def _stand(found: _Found, expected: sl.migration.Expected | None, target: sl.migration.Target) -> Looked:
+def _stand(found: _Found, expected: sl.migration.Expected | None, written: sl.MaintainableArtefact | None) -> Looked:
     # Where one migrated artefact stands against what the FMR holds of it.
     urn = str(found.artefact.urn)
     if found.reason != "":
@@ -135,7 +135,9 @@ def _stand(found: _Found, expected: sl.migration.Expected | None, target: sl.mig
     moved = None if found.held_urn == urn else found.held_urn
     if len(lacks := _lacks(found.artefact, found.held)) > 0:
         return Looked(urn=urn, standing=Standing.ADDS, held_urn=moved, adds=lacks)
-    differences = unpredicted(sl.diff(as_written(found.artefact, target), found.held, ids=True), expected)
+    # Compared as the target's format carries it (`Applied.written`): what the FMR was, or would be, sent.
+    sent = found.artefact if written is None else written
+    differences = unpredicted(sl.diff(sent, found.held, ids=True), expected)
     standing = Standing.IDENTICAL if len(differences) == 0 else Standing.CHANGED
     return Looked(urn=urn, standing=standing, held_urn=moved, differences=differences)
 
@@ -162,7 +164,7 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tupl
     found = [_find(artefact, migration, fmr.registry) for artefact in migration.message.all_artefacts()]
     holds = [one.held for one in found if one.held is not None]
     whole = migration.applied.expected_for(action=action, held=holds)
-    looked = [_stand(one, whole.get(str(one.artefact.urn)), migration.target) for one in found]
+    looked = [_stand(one, whole.get(urn := str(one.artefact.urn)), migration.applied.written(urn)) for one in found]
     report = migration.report
     dry = DryRun(
         run=report.run,
