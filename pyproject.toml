@@ -27,7 +27,7 @@ dependencies = [
     # and the transports sdmxlib's clients take; sdmxlib's own HTTP stack.
     "httpx2>=2.16.0",
     # Pre-1.0, so capped at the minor: a minor can break us.
-    "sdmxlib>=0.101.0,<0.102",
+    "sdmxlib>=0.102.0,<0.103",
     "typer>=0.29.2,<0.30",
 ]
 

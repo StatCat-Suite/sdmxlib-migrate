@@ -41,6 +41,8 @@ class Prediction(StrEnum):
     REFUSED = "refused"
     HELD = "held"
     """Accepted under another URN, such as its id upper-cased."""
+    UNCHANGED = "unchanged"
+    """Held already as it is sent."""
 
 
 class Verdict(StrEnum):
@@ -91,6 +93,8 @@ class Loaded(msgspec.Struct, frozen=True, kw_only=True):
                 return self.verdict is Verdict.REFUSED
             case Prediction.HELD:
                 return self.held and self.held_urn == self.expected_urn
+            case Prediction.UNCHANGED:
+                return self.verdict is Verdict.UNCHANGED
             case Prediction.ACCEPTED:
                 # An artefact accepted but not read back agrees on FMR's verdict; `unread` says the rest.
                 read = self.held or self.unread != ""
@@ -164,12 +168,12 @@ def _read_back(registry: sl.SupportsGet, urn: str) -> tuple[sl.MaintainableArtef
 
 @frozen
 class Adding:
-    """A load that only adds: what is sent, and what the FMR held before it (`deploy.DryRun.adding`)."""
+    """A load that only adds: what is sent, and what the FMR held before it (`deploy.dry_run`)."""
 
     only: tuple[str, ...]
     """The URNs to send, of what the migration holds: what the FMR does not hold."""
-    held: tuple[str, ...]
-    """The URNs the FMR holds, and each agency it declares: what the predictions depend on."""
+    held: tuple[sl.MaintainableArtefact, ...]
+    """The artefacts the FMR holds, as it serves them: what the predictions depend on."""
 
 
 def _loaded(

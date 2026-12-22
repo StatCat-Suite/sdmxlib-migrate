@@ -564,23 +564,19 @@ def deploy_command(
     directory = DEFAULT_DEPLOYS / meta.run / meta.source / to
     directory.mkdir(parents=True, exist_ok=True)
     with _connect(fmr, release) as connection:
-        dry = dry_run(migration, connection, to=to, url=fmr.url)
-    path = directory / "dry-run.json"
-    _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
-    for line in dry_run_lines(dry):
-        typer.echo(line)
-    typer.echo(f"  {path}")
-    if len(dry.sends) == 0:
-        typer.echo(f"Nothing to send: {to} holds every artefact.")
-        return
-    if confirm is None and not _confirmed(to, len(dry.sends), fmr.url):
-        typer.echo("Stopped; nothing was sent.")
-        return
-    # A connection of its own: an `FmrRegistry` answers a second read of a URN with its
-    # first, so on the dry run's the read-back would be what FMR held before the load
-    # (sdmxlib#679; one connection again once that is fixed).
-    with _connect(fmr, release) as connection:
-        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), adding=dry.adding)
+        dry, adding = dry_run(migration, connection, to=to, url=fmr.url)
+        path = directory / "dry-run.json"
+        _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
+        for line in dry_run_lines(dry):
+            typer.echo(line)
+        typer.echo(f"  {path}")
+        if len(dry.sends) == 0:
+            typer.echo(f"Nothing to send: {to} holds every artefact.")
+            return
+        if confirm is None and not _confirmed(to, len(dry.sends), fmr.url):
+            typer.echo("Stopped; nothing was sent.")
+            return
+        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), adding=adding)
     _write_load(report, directory)
 
 

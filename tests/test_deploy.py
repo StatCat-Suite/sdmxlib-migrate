@@ -37,7 +37,7 @@ def migrated(tmp_path: Path) -> Migration:
 
 def looked(migration: Migration, fake: FakeFmr, *, fmr: Fmr = FMR) -> DryRun:
     with connect(fmr, version="12.5.0", transport=fake.transport()) as connection:
-        return dry_run(migration, connection, to="test", url=fmr.url)
+        return dry_run(migration, connection, to="test", url=fmr.url)[0]
 
 
 def loaded(migration: Migration) -> FakeFmr:
