@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from sdmxlib_migrate.answers import answers_meta
 from sdmxlib_migrate.config import (
     Config,
     ConfigError,
@@ -77,6 +78,16 @@ def test_the_example_sources_file_parses() -> None:
     parsed = load_config(EXAMPLES / "sources.toml")
     assert [source.id for source in parsed.sources] == ["siscc-demo"]
     assert parsed.sources[0].profile is Profile.DOTSTAT
+
+
+def test_the_tutorial_example_parses() -> None:
+    tutorial = EXAMPLES / "siscc-demo"
+    parsed = load_config(tutorial / "sources.toml")
+    assert [source.id for source in parsed.sources] == ["siscc-demo"]
+    names = load_agency_names(tutorial / "agencies.toml")
+    assert names["ABS"] == {"en": "Australian Bureau of Statistics"}
+    assert all("placeholder" in name["en"] for agency, name in names.items() if agency != "ABS")
+    assert answers_meta(tutorial / "answers-siscc-demo.toml").source == "siscc-demo"
 
 
 def test_agency_names_parse_by_agency_and_scheme() -> None:

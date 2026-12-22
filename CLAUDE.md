@@ -37,7 +37,7 @@ README.md describes the flow and each command.
 ## Testing
 
 ```bash
-just ci          # lint, checkfmt, typecheck, yamllint, unit tests
+just ci          # lint, checkfmt, typecheck, yamllint, unit tests, docs build
 just test-fmr    # tests marked `fmr`, against `just fmr-up`
 ```
 
@@ -82,5 +82,10 @@ trailer, and pull request descriptions, issues and comments carry no
   doing what 12.5.0 was seen to do.
 - `deploy/fmr/compose.yaml` — the local FMR, image pinned.
 - `examples/` — a sources file and agency names for SIS-CC's public .Stat
-  demo; `tests/test_config.py` parses both.
+  demo, to copy; `examples/siscc-demo/`, the tutorial's own: sources, a name
+  for every agency (placeholders) and an answer to every policy.
+  `tests/test_config.py` parses them all.
+- `docs/` — the site, built by Zensical from `mkdocs.yml` (`just docs`,
+  `just docs-build`); `docs/tutorial.md` is the SIS-CC demo end to end. Its
+  suite block is copied from the StatCat Suite hub, not edited here.
 - `data/` — pulls, runs and reports, gitignored.

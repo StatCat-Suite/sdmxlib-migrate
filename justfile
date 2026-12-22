@@ -66,7 +66,19 @@ test-fmr *ARGS:
 
 # The merge gate; CI runs the same recipes
 [group('test')]
-ci: check test
+ci: check test docs-build
+
+# ── docs ─────────────────────────────────────────────────────────────────────
+
+# Serve the docs site with Zensical (hot-reload)
+[group('docs')]
+docs:
+    uv run zensical serve
+
+# Build the docs site from `mkdocs.yml` into site/; --strict fails on a broken link
+[group('docs')]
+docs-build:
+    uv run zensical build --strict
 
 # ── fmr ──────────────────────────────────────────────────────────────────────
 

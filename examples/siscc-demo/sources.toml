@@ -1,0 +1,21 @@
+# The sources file of the worked example (docs/tutorial.md): SIS-CC's public
+# .Stat Suite demo, migrated to FMR 12.5.0. `agencies.toml` and
+# `answers-siscc-demo.toml` beside it are the names and the answers the
+# tutorial uses. Run from the repository's root:
+#
+#   sdmxlib-migrate pull -c examples/siscc-demo/sources.toml
+
+[target]
+kind = "fmr"
+release = "12.5.0"
+
+[[sources]]
+id = "siscc-demo"
+url = "https://nsi-demo-stable.siscc.org/rest"
+profile = "dotstat"
+
+# The local FMR (`just fmr-up`); its password goes in .env as FMR_PASSWORD.
+[fmr]
+url = "http://127.0.0.1:8180"
+user = "root"
+credential_env = "FMR_PASSWORD"
