@@ -43,7 +43,7 @@ from sdmxlib_migrate.config import (
     load_config,
 )
 from sdmxlib_migrate.deploy import dry_run, dry_run_lines
-from sdmxlib_migrate.fmr import Connection, FmrError, FmrUnavailableError, Write, connect, product_info, require_local
+from sdmxlib_migrate.fmr import Connection, FmrError, FmrUnavailableError, connect, product_info, require_local
 from sdmxlib_migrate.holdings import Holdings, HoldingsError, read_holdings
 from sdmxlib_migrate.load import LoadReport, load, report_lines
 from sdmxlib_migrate.profiles import conventions
@@ -565,19 +565,22 @@ def deploy_command(
     directory.mkdir(parents=True, exist_ok=True)
     with _connect(fmr, release) as connection:
         dry = dry_run(migration, connection, to=to, url=fmr.url)
-        path = directory / "dry-run.json"
-        _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
-        for line in dry_run_lines(dry):
-            typer.echo(line)
-        typer.echo(f"  {path}")
-        if len(dry.sends) == 0:
-            typer.echo(f"Nothing to send: {to} holds every artefact.")
-            return
-        if confirm is None and not _confirmed(to, len(dry.sends), fmr.url):
-            typer.echo("Stopped; nothing was sent.")
-            return
-        only = dry.sends if dry.write is Write.APPEND else None
-        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), only=only)
+    path = directory / "dry-run.json"
+    _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
+    for line in dry_run_lines(dry):
+        typer.echo(line)
+    typer.echo(f"  {path}")
+    if len(dry.sends) == 0:
+        typer.echo(f"Nothing to send: {to} holds every artefact.")
+        return
+    if confirm is None and not _confirmed(to, len(dry.sends), fmr.url):
+        typer.echo("Stopped; nothing was sent.")
+        return
+    # A connection of its own: an `FmrRegistry` answers a second read of a URN with its
+    # first, so on the dry run's the read-back would be what FMR held before the load
+    # (sdmxlib#679; one connection again once that is fixed).
+    with _connect(fmr, release) as connection:
+        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), adding=dry.adding)
     _write_load(report, directory)
 
 

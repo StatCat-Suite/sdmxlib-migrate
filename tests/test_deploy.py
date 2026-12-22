@@ -4,6 +4,7 @@ from pathlib import Path
 
 import msgspec
 import pytest
+import sdmxlib as sl
 
 from sdmxlib_migrate import cli
 from sdmxlib_migrate.apply import Migration, migrate, recommended
@@ -12,8 +13,8 @@ from sdmxlib_migrate.config import Fmr
 from sdmxlib_migrate.deploy import DryRun, Standing, dry_run, dry_run_lines
 from sdmxlib_migrate.fmr import Connection, ProductInfo, connect
 from sdmxlib_migrate.holdings import read_holdings
-from sdmxlib_migrate.load import LoadReport, load
-from tests.fake_fmr import FMR, FakeFmr
+from sdmxlib_migrate.load import LoadReport, Verdict, load
+from tests.fake_fmr import AGENCIES, FMR, FakeFmr, shipped
 from tests.fixture import NAMES, SOURCE, pull_fixture
 from tests.support import cell, fill
 from tests.test_cli import _fixture_config, runner
@@ -153,30 +154,70 @@ def test_confirm_must_name_the_same_registry(tmp_path: Path, monkeypatch: pytest
     assert "--confirm 'shared' is not --to 'local'" in output
 
 
+def _report(directory: Path) -> LoadReport:
+    (path,) = (directory / "deploy").glob("*/fixture/shared/load~fmr-12.5.0.json")
+    return msgspec.json.Decoder(LoadReport).decode(path.read_bytes())
+
+
+def _agencies(fake: FakeFmr) -> list[str]:
+    message = sl.read(fake.held[AGENCIES][1])
+    assert isinstance(message, sl.StructureMessage)
+    return [agency.id for agency in message.agency_schemes[0].agencies]
+
+
 def test_deploy_to_a_shared_fmr_sends_what_it_does_not_hold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeFmr()
-    first, again, last = tmp_path / "first", tmp_path / "again", tmp_path / "last"
-    for directory in (first, again, last):
-        directory.mkdir()
+    fake = shipped()
+    first, again = tmp_path / "first", tmp_path / "again"
+    first.mkdir()
+    again.mkdir()
     output = _deploy(first, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
     assert output.startswith("0\n"), output
-    assert "deploying adds: sends the 11 new, and replaces nothing shared holds" in output
+    assert "dry run: 10 new, 1 adds agencies" in output
+    assert "adds agencies to SDMX:AGENCIES(1.0): STC, CA1" in output
+    assert "deploying adds: sends the 10 new, adds agencies to 1, and replaces nothing shared holds" in output
+    # Two stable versions of one codelist: added one at a time, FMR takes the second as replacing the first.
+    assert "sdmxlib expects FMR to refuse 3 of what is sent:" in output
+    assert "STC:CL_B(2.0.0): FMR holds it at the stable version 1.0.0" in output
     assert fake.submissions == 11
+    assert _agencies(fake) == ["SDMX", "METATECH", "STC", "CA1"]
+    report = _report(first)
+    refused = ["STC:CL_B(2.0.0)", "STC:DSD_A(1.0.0)", "STC:DF_A(1.0.0)"]
+    assert [a.urn.split("=", 1)[1] for a in report.artefacts if a.verdict is Verdict.REFUSED] == refused
+    assert all(a.agrees for a in report.artefacts)
+    # Read back on the load's own connection: the scheme as FMR holds it now, not as the dry run read it.
+    (scheme,) = (a for a in report.artefacts if a.urn.endswith("SDMX:AGENCIES(1.0)"))
+    assert list(scheme.differences) == ["AgencyScheme.agencies[METATECH] (only right)"]
     held = dict(fake.held)
-    assert len(held) == 11
-    del fake.held[min(held)]
+    assert len(held) == 8
+    del fake.held["STC", "CL_A", "1.0.0"]
     output = _deploy(again, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
     assert output.startswith("0\n"), output
-    assert "deploying adds: sends the 1 new, and replaces nothing shared holds" in output
-    assert fake.submissions == 12
+    assert "deploying adds: sends the 4 new, and replaces nothing shared holds" in output
+    assert fake.submissions == 15
     assert fake.held == held
-    (path,) = (again / "deploy").glob("*/fixture/shared/load~fmr-12.5.0.json")
-    report = msgspec.json.Decoder(LoadReport).decode(path.read_bytes())
-    assert [a.agrees for a in report.artefacts] == [True]
-    output = _deploy(last, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    report = _report(again)
+    assert {a.urn.split("=", 1)[1]: a.verdict for a in report.artefacts} == {
+        "STC:CL_A(1.0.0)": Verdict.ACCEPTED,
+        "STC:CL_B(2.0.0)": Verdict.REFUSED,
+        "STC:DSD_A(1.0.0)": Verdict.REFUSED,
+        "STC:DF_A(1.0.0)": Verdict.REFUSED,
+    }
+    assert all(a.agrees for a in report.artefacts)
+
+
+def test_deploy_to_a_shared_fmr_holding_everything_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = shipped()
+    local, shared = tmp_path / "local", tmp_path / "shared"
+    local.mkdir()
+    shared.mkdir()
+    assert _deploy(local, monkeypatch, fake, "--to", "local", "--confirm", "local").startswith("0\n")
+    sent = fake.submissions
+    output = _deploy(shared, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
     assert output.startswith("0\n"), output
     assert "Nothing to send: shared holds every artefact." in output
-    assert fake.submissions == 12
+    assert fake.submissions == sent
 
 
 def test_deploy_to_a_shared_fmr_sends_nothing_unless_the_name_is_typed(

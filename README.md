@@ -165,14 +165,24 @@ sdmxlib-migrate deploy <answers> --to staging                     # a name under
 
 First a dry run, which writes nothing: each artefact is looked up where the
 FMR would hold it, and found new, identical (differing only as sdmxlib
-predicts FMR to), changed, or unread; it goes in
-`data/deploy/<run>/<source>/<to>/dry-run.json`. Then it asks for the FMR's
+predicts FMR to), changed, or unread; an agency scheme the FMR holds
+without every agency the migration declares is found to add agencies. It
+also says what sdmxlib expects FMR to refuse of what would be sent. It goes
+in `data/deploy/<run>/<source>/<to>/dry-run.json`. Then it asks for the FMR's
 name to be typed (or `--confirm <name>`), loads, and reads back as `verify`
 does.
 
 The local FMR is replaced in. Any other FMR is only **added to**: only what
 it does not hold is sent, and nothing it holds is replaced; what differs is
 reported for a person to settle, and the load's report is of what was sent.
+Agencies are added to an agency scheme it holds, `SDMX:AGENCIES` among
+them, and every agency it declares stays as it is.
+
+Adding is stricter than replacing. FMR refuses, under append, any version
+of an artefact it already holds at a stable version (`1.0.0` and up, no
+suffix), so of two stable versions of one artefact the second is refused,
+with what references it. sdmxlib predicts these (`fmr.append-held`), and
+the dry run lists them before anything is sent.
 
 ## Verifying sdmxlib against a local FMR
 

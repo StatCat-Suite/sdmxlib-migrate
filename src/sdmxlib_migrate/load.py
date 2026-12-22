@@ -7,22 +7,26 @@ compared with what was sent (`sl.diff`), since a 200 is not proof. An
 artefact FMR accepted that cannot be read back is recorded as such
 (`unread`), and the load goes on.
 
-Each artefact is scored against what sdmxlib expects FMR to do with it
-(`Applied.expected`): accept it; refuse it; or hold it under another URN, such
-as its id upper-cased. A refusal FMR gives because it refused something the
+Each artefact is scored against what sdmxlib expects FMR to do with it under
+the action it is sent with (`Applied.expected_for`): accept it; refuse it; or
+hold it under another URN, such as its id upper-cased. Added to an FMR that
+holds something already, more is refused than when replacing: what it holds
+changed, another version of what it holds at a stable version, and what an
+agency it does not declare maintains. A refusal FMR gives because it refused something the
 artefact references *follows* that one (`SubmissionResult.follows`), and is
 scored by it. A difference on reading back that no rule predicted is a
 candidate rule for sdmxlib's FMR target.
 """
 
 from collections import Counter
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime
 from enum import StrEnum
 
 import httpx2
 import msgspec
 import sdmxlib as sl
+from attrs import frozen
 
 from sdmxlib_migrate.apply import Migration
 from sdmxlib_migrate.fmr import Connection, FmrError, Write
@@ -158,81 +162,97 @@ def _read_back(registry: sl.SupportsGet, urn: str) -> tuple[sl.MaintainableArtef
     return (found, "") if isinstance(found, sl.MaintainableArtefact) else (None, "")
 
 
+@frozen
+class Adding:
+    """A load that only adds: what is sent, and what the FMR held before it (`deploy.DryRun.adding`)."""
+
+    only: tuple[str, ...]
+    """The URNs to send, of what the migration holds: what the FMR does not hold."""
+    held: tuple[str, ...]
+    """The URNs the FMR holds, and each agency it declares: what the predictions depend on."""
+
+
+def _loaded(
+    artefact: sl.MaintainableArtefact,
+    expected: sl.migration.Expected | None,
+    result: sl.SubmissionResult | None,
+    migration: Migration,
+    registry: sl.SupportsGet,
+) -> Loaded:
+    # One artefact's load: FMR's verdict, what it holds, and the prediction to score.
+    urn = str(artefact.urn)
+    predicted = Prediction.ACCEPTED if expected is None else Prediction(expected.verdict)
+    if result is None:
+        return Loaded(urn=urn, predicted=predicted, verdict=None, reason="not sent: SDMX 3.0 has no place")
+    verdict = Verdict(result.status)
+    asked = urn if result.held is None else result.held
+    held, unread = (None, "") if verdict is Verdict.REFUSED else _read_back(registry, asked)
+    differences = {} if held is None else sl.diff(as_written(artefact, migration.target), held, ids=True)
+    return Loaded(
+        urn=urn,
+        predicted=predicted,
+        verdict=verdict,
+        reason="" if result.reason is None else result.reason,
+        held=held is not None,
+        held_urn=result.held,
+        expected_urn=None if expected is None else expected.held,
+        differences=differences,
+        unpredicted=unpredicted(differences, expected),
+        read_back={} if expected is None else {change.path: change.rule for change in expected.read_back},
+        follows=result.follows,
+        unread=unread,
+    )
+
+
 def load(
-    migration: Migration, fmr: Connection, *, sdmxlib: str, started: datetime, only: Collection[str] | None = None
+    migration: Migration, fmr: Connection, *, sdmxlib: str, started: datetime, adding: Adding | None = None
 ) -> LoadReport:
     """Send a migration to an FMR and read every artefact sent back.
 
     A local FMR is sent everything, replacing what it holds. Any other is
-    sent *only* what it does not hold (`FmrRegistry.submit(only=)`), and the
-    report is of those.
+    sent only what it does not hold (`FmrRegistry.submit(only=)`), and the
+    report is of those. An agency scheme sent to it adds its agencies to the
+    one the FMR holds, and every agency that one declares stays.
 
     Args:
         migration: What `migrate` made.
         fmr: The FMR (`fmr.connect`), open.
         sdmxlib: sdmxlib's version, for the report.
         started: When the load began.
-        only: The URNs to send, of what the migration holds; None sends
-            every one. What an FMR that is only added to does not hold
-            (`deploy.DryRun.sends`).
+        adding: What to send to an FMR that is only added to, and what it
+            holds; None sends everything.
 
     Returns:
         The report.
 
     Raises:
-        FmrError: When the FMR is only added to (`Write.APPEND`) and *only*
+        FmrError: When the FMR is only added to (`Write.APPEND`) and *adding*
             does not say what it does not hold.
     """
-    if fmr.write is Write.APPEND and only is None:
+    if fmr.write is Write.APPEND and adding is None:
         msg = (
             "an FMR that is not on this machine is only added to, so a load into it names what it does not hold; "
             "deploy's dry run says what that is"
         )
         raise FmrError(msg)
-    sent = {
-        str(artefact.urn): artefact
-        for artefact in migration.message.all_artefacts()
-        if only is None or str(artefact.urn) in only
-    }
-    submitted = fmr.registry.submit(migration.message, target=migration.target, action=fmr.write.action, only=only)
+    only = None if adding is None else adding.only
+    action = fmr.write.action
+    predictions = migration.applied.expected_for(action=action, held=() if adding is None else adding.held, only=only)
+    submitted = fmr.registry.submit(migration.message, target=migration.target, action=action, only=only)
     results = {result.urn: result for result in submitted.results}
-    loaded: list[Loaded] = []
-    for urn, artefact in sent.items():
-        expected = migration.expected.get(urn)
-        predicted = Prediction.ACCEPTED if expected is None else Prediction(expected.verdict)
-        read_back = {} if expected is None else {change.path: change.rule for change in expected.read_back}
-        expected_urn = None if expected is None else expected.held
-        result = results.get(urn)
-        if result is None:
-            loaded.append(Loaded(urn=urn, predicted=predicted, verdict=None, reason="not sent: SDMX 3.0 has no place"))
-            continue
-        verdict = Verdict(result.status)
-        asked = urn if result.held is None else result.held
-        held, unread = (None, "") if verdict is Verdict.REFUSED else _read_back(fmr.registry, asked)
-        differences = {} if held is None else sl.diff(as_written(artefact, migration.target), held, ids=True)
-        loaded.append(
-            Loaded(
-                urn=urn,
-                predicted=predicted,
-                verdict=verdict,
-                reason="" if result.reason is None else result.reason,
-                held=held is not None,
-                held_urn=result.held,
-                expected_urn=expected_urn,
-                differences=differences,
-                unpredicted=unpredicted(differences, expected),
-                read_back=read_back,
-                follows=result.follows,
-                unread=unread,
-            )
-        )
+    sent = {str(artefact.urn): artefact for artefact in migration.message.all_artefacts()}
+    loaded = tuple(
+        _loaded(artefact, predictions.get(urn), results.get(urn), migration, fmr.registry)
+        for urn, artefact in sent.items()
+        if only is None or urn in only
+    )
     return LoadReport(
         source=migration.report.source,
         run=migration.report.run,
         sdmxlib=sdmxlib,
         fmr=fmr.version,
         started=started,
-        artefacts=tuple(loaded),
+        artefacts=loaded,
     )
 
 

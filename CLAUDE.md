@@ -23,8 +23,8 @@ README.md describes the flow and each command.
 - **Never replace in a shared FMR.** Loading replaces what an agency
   maintains, so only the local container (`just fmr-up`) is replaced in:
   `verify` refuses any other, and `deploy` to any other only adds what it
-  does not hold (`FmrRegistry.submit(only=)`), after a dry run and a typed
-  confirmation (`fmr.Write`).
+  does not hold (`FmrRegistry.submit(only=)`), agencies to an agency scheme
+  it holds included, after a dry run and a typed confirmation (`fmr.Write`).
 - **Do not trust a 200 from FMR.** Compare the URNs its submission report
   accepted with what was sent.
 - **No secrets in the repo.** A sources file names environment variables;
