@@ -84,10 +84,19 @@ class Migration:
     """The migrated structures."""
     left_out: tuple[sl.MaintainableArtefact, ...]
     """What was left out, as pulled."""
-    expected: Mapping[str, sl.migration.Expected]
-    """What the target registry is expected to do with each migrated artefact, by its migrated URN (sdmxlib's)."""
+    applied: sl.migration.Applied
+    """sdmxlib's result, which predicts a load: `expected`, and `expected_for` an action and what a registry holds."""
     target: sl.migration.Target
     """sdmxlib's target the plan was made for: the format to write, and the deviations it allows."""
+
+    @property
+    def expected(self) -> Mapping[str, sl.migration.Expected]:
+        """What the target registry is expected to do with each migrated artefact when it replaces what it holds.
+
+        Returns:
+            Each prediction, by the artefact's migrated URN (sdmxlib's).
+        """
+        return self.applied.expected
 
 
 class ApplyError(Exception):
@@ -267,9 +276,7 @@ def migrate(
         applied=tuple(applied),
         added=tuple(added),
     )
-    return Migration(
-        report=report, message=result.message, left_out=tuple(left), expected=result.expected, target=planned.target
-    )
+    return Migration(report=report, message=result.message, left_out=tuple(left), applied=result, target=planned.target)
 
 
 def recommended(assessment: Assessment, source: str, *, keep: bool = False) -> Answers:

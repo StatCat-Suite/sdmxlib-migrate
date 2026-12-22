@@ -8,6 +8,11 @@
   with `items`, naming an item of it (`Code=STC:CL_B(1.1.0).X`) as FMR does
   for a reference to a concept or code.
 - Resubmitting what it already holds answers with no `SubmissionResult`.
+- Under `APPEND` it refuses, with an `Error` and a 400, what it holds with
+  other content, and any version of what it holds at a stable version.
+- A `REPLACE` of `SDMX:AGENCIES` adds the agencies sent to the ones it
+  declares. `shipped` is a fake holding that scheme, as every FMR does.
+- It does not check that an artefact's agency is declared.
 - It serves what it holds through SDMX REST 2.0, an id with lower-case
   letters upper-cased, except an id in `unreadable`, which it answers 422.
 """
@@ -36,6 +41,15 @@ _RESULT = (
     "</reg:StatusMessage></reg:SubmissionResult>"
 )
 ML30 = "application/vnd.sdmx.structure+xml; version=3.0.0"
+_ERROR = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<mes:Error xmlns:mes="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message"'
+    ' xmlns:com="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">'
+    '<mes:ErrorMessage code="100"><com:Text>{text}</com:Text></mes:ErrorMessage></mes:Error>'
+)
+#: A version FMR takes as stable: three parts, major 1 or more, no suffix.
+_STABLE = re.compile(r"[1-9]\d*\.\d+\.\d+")
+AGENCIES: Key = ("SDMX", "AGENCIES", "1.0")
 
 
 def registry_response(urn: str, status: str | None, text: str = "") -> bytes:
@@ -91,7 +105,7 @@ class FakeFmr:
             What FMR would answer.
         """
         if request.method == "POST":
-            return self._submit(request.content)
+            return self._submit(request.content, request.headers["ACTION"])
         if request.url.path == "/ws/fusion/info/product":
             return httpx2.Response(200, json={"Version": "12.5.0"})
         parts = request.url.path.split("/")
@@ -125,14 +139,35 @@ class FakeFmr:
                 return f"{_major(version) + 1}.0.0"
         return None
 
-    def _submit(self, body: bytes) -> httpx2.Response:
+    def _replaced(self, artefact: sl.MaintainableArtefact) -> str | None:
+        # The URN an append of `artefact` would replace: itself, held, or the highest stable version held of it.
+        agency, id = artefact.agency_id, artefact.id.upper()
+        if (agency, id, artefact.version) in self.held:
+            version = artefact.version
+        else:
+            versions = [v for (a, i, v) in self.held if (a, i) == (agency, id) and _STABLE.fullmatch(v) is not None]
+            if len(versions) == 0:
+                return None
+            version = max(versions, key=sl.version_key)
+        return str(artefact.urn).replace(f":{artefact.id}({artefact.version})", f":{id}({version})", 1)
+
+    def _add_agencies(self, sent: sl.AgencyScheme) -> bytes:
+        # FMR's own scheme with the agencies sent that it does not declare.
+        message = sl.read(self.held[AGENCIES][1])
+        assert isinstance(message, sl.StructureMessage)
+        (held,) = message.agency_schemes
+        declared = {agency.id for agency in held.agencies}
+        added = held.add([agency for agency in sent.agencies if agency.id not in declared])
+        return sl.to_xml(sl.StructureMessage.containing(added), version="3.0", validate=False)
+
+    def _submit(self, body: bytes, action: str) -> httpx2.Response:
         self.submissions += 1
         message = sl.read(body, strict=False)
         assert isinstance(message, sl.StructureMessage)
         (artefact,) = message.all_artefacts()
         urn = str(artefact.urn)
-        response = self._judge(artefact, body)
-        if b'status="Failure"' in response.content:
+        response = self._judge(artefact, body, action)
+        if b'status="Failure"' in response.content or not response.is_success:
             self.refused.add(urn)
         return response
 
@@ -144,7 +179,7 @@ class FakeFmr:
             return urn
         return urn.replace(f".{parsed.artefact_class}=", f".{item}=", 1) + ".X"
 
-    def _judge(self, artefact: sl.MaintainableArtefact, body: bytes) -> httpx2.Response:
+    def _judge(self, artefact: sl.MaintainableArtefact, body: bytes, action: str) -> httpx2.Response:
         urn = str(artefact.urn)
         missing = next((other for other in sorted(self.refused) if other.encode() in body), None)
         if missing is not None:
@@ -161,7 +196,27 @@ class FakeFmr:
         key = (artefact.agency_id, artefact.id.upper(), artefact.version)
         if self.held.get(key) == (artefact.id, body):
             return httpx2.Response(200, content=registry_response(urn, None))
+        if action == "APPEND" and (replaced := self._replaced(artefact)) is not None:
+            text = (
+                "Can not process submission with action APPEND as it is attempting to REPLACE the structure "
+                f"'{replaced}'.  Change action to REPLACE for submission to succeed."
+            )
+            return httpx2.Response(400, content=_ERROR.format(text=text).encode())
+        if isinstance(artefact, sl.AgencyScheme) and key == AGENCIES and key in self.held:
+            body = self._add_agencies(artefact)
         self.held[key] = (artefact.id, body)
         # FMR's result names the URN it holds: the id upper-cased.
         held = urn.replace(f":{artefact.id}(", f":{artefact.id.upper()}(", 1)
         return httpx2.Response(200, content=registry_response(held, "Success"))
+
+
+def shipped() -> FakeFmr:
+    """A fake holding the `SDMX:AGENCIES` an FMR ships with, declaring its own agencies.
+
+    Returns:
+        The fake.
+    """
+    agencies = [sl.Agency(id=id, name={"en": id}) for id in ("SDMX", "METATECH")]
+    scheme = sl.AgencyScheme("AGENCIES", "SDMX", name={"en": "SDMX Agency Scheme"}, agencies=agencies)
+    body = sl.to_xml(sl.StructureMessage.containing(scheme), version="3.0", validate=False)
+    return FakeFmr(held={AGENCIES: ("AGENCIES", body)})

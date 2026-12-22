@@ -10,7 +10,7 @@ from sdmxlib_migrate.apply import Migration, migrate, recommended
 from sdmxlib_migrate.assess import Subject, assess
 from sdmxlib_migrate.fmr import FmrError, Write, connect, require_local, write
 from sdmxlib_migrate.holdings import read_holdings
-from sdmxlib_migrate.load import LoadReport, Prediction, Verdict, load, report_lines, unpredicted
+from sdmxlib_migrate.load import Adding, LoadReport, Prediction, Verdict, load, report_lines, unpredicted
 from tests.fake_fmr import FMR, FakeFmr
 from tests.fixture import NAMES, SOURCE, pull_fixture
 
@@ -65,7 +65,7 @@ def test_a_shared_fmr_is_sent_only_what_is_named(tmp_path: Path) -> None:
     first = str(migrated.message.all_artefacts()[0].urn)
     fake = FakeFmr()
     with connect(shared, version="12.5.0", transport=fake.transport()) as fmr:
-        report = load(migrated, fmr, sdmxlib="0.93.0", started=STARTED, only=(first,))
+        report = load(migrated, fmr, sdmxlib="0.93.0", started=STARTED, adding=Adding((first,), ()))
     assert [a.urn for a in report.artefacts] == [first]
     assert fake.submissions == 1
 
