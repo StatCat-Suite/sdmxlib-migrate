@@ -181,8 +181,12 @@ them, and every agency it declares stays as it is.
 Adding is stricter than replacing. FMR refuses, under append, any version
 of an artefact it already holds at a stable version (`1.0.0` and up, no
 suffix), so of two stable versions of one artefact the second is refused,
-with what references it. sdmxlib predicts these (`fmr.append-held`), and
-the dry run lists them before anything is sent.
+with what references it. It also refuses what references an artefact that
+is neither sent nor held. sdmxlib predicts these (`fmr.append-held`,
+`fmr.append-reference`), and the dry run lists them before anything is
+sent. The dry run compares what the FMR holds with what sdmxlib expects it
+to hold when added to, so an agency scheme that keeps its own agencies is
+identical, not changed.
 
 ## Verifying sdmxlib against a local FMR
 

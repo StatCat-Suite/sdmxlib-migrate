@@ -16,7 +16,7 @@ scheme the FMR holds without every agency the migration declares, one that
   adds the agencies and keeps every one the FMR declares.
 
 The dry run also says what sdmxlib expects FMR to refuse of what would be
-sent (`Applied.expected_for`), from what the FMR was found to hold.
+sent (`Applied.expected_for`), from the artefacts the FMR was found to hold.
 """
 
 from collections import Counter
@@ -25,6 +25,7 @@ from enum import StrEnum
 
 import msgspec
 import sdmxlib as sl
+from attrs import frozen
 
 from sdmxlib_migrate.apply import Migration
 from sdmxlib_migrate.fmr import Connection, Write
@@ -71,8 +72,6 @@ class DryRun(msgspec.Struct, frozen=True, kw_only=True):
     fmr: str
     write: Write
     artefacts: tuple[Looked, ...]
-    held: tuple[str, ...] = ()
-    """The URNs the FMR holds of what was looked up, and each agency its agency schemes declare."""
     refused: dict[str, str] = msgspec.field(default_factory=dict)
     """What sdmxlib expects FMR to refuse of what deploying sends, each with why."""
 
@@ -82,11 +81,6 @@ class DryRun(msgspec.Struct, frozen=True, kw_only=True):
         if self.write is Write.REPLACE:
             return tuple(a.urn for a in self.artefacts)
         return tuple(a.urn for a in self.artefacts if a.standing in _ADDED)
-
-    @property
-    def adding(self) -> Adding | None:
-        """The load of an FMR that is only added to (`load.Adding`); None when it is replaced in."""
-        return None if self.write is Write.REPLACE else Adding(self.sends, self.held)
 
 
 #: What an FMR that is only added to is sent.
@@ -101,14 +95,6 @@ def _lacks(sent: sl.MaintainableArtefact, held: sl.MaintainableArtefact) -> tupl
     return tuple(agency.id for agency in sent.agencies if agency.id not in declared)
 
 
-def _declared(held: sl.MaintainableArtefact, urn: str) -> Iterator[str]:
-    # Each agency a held agency scheme declares, by its own URN.
-    if isinstance(held, sl.AgencyScheme):
-        scheme = urn.split("=", 1)[1]
-        for agency in held.agencies:
-            yield f"urn:sdmx:org.sdmx.infomodel.base.Agency={scheme}.{agency.id}"
-
-
 def _held(registry: sl.SupportsGet, urns: tuple[str, ...]) -> tuple[sl.MaintainableArtefact | None, str | None, str]:
     # The first of `urns` the FMR holds, its URN, or why it could not be read.
     for urn in urns:
@@ -121,8 +107,45 @@ def _held(registry: sl.SupportsGet, urns: tuple[str, ...]) -> tuple[sl.Maintaina
     return None, None, ""
 
 
-def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> DryRun:
+@frozen
+class _Found:
+    # One migrated artefact, and what the FMR holds of it.
+    artefact: sl.MaintainableArtefact
+    held: sl.MaintainableArtefact | None = None
+    held_urn: str | None = None
+    reason: str = ""
+
+
+def _find(artefact: sl.MaintainableArtefact, migration: Migration, registry: sl.SupportsGet) -> _Found:
+    # Look one migrated artefact up where the FMR would hold it.
+    urn = str(artefact.urn)
+    expected = migration.expected.get(urn)
+    candidates = (urn,) if expected is None or expected.held is None else (urn, expected.held)
+    held, held_urn, reason = _held(registry, candidates)
+    return _Found(artefact, held, held_urn, reason)
+
+
+def _stand(found: _Found, expected: sl.migration.Expected | None, target: sl.migration.Target) -> Looked:
+    # Where one migrated artefact stands against what the FMR holds of it.
+    urn = str(found.artefact.urn)
+    if found.reason != "":
+        return Looked(urn=urn, standing=Standing.UNREAD, reason=found.reason)
+    if found.held is None:
+        return Looked(urn=urn, standing=Standing.NEW)
+    moved = None if found.held_urn == urn else found.held_urn
+    if len(lacks := _lacks(found.artefact, found.held)) > 0:
+        return Looked(urn=urn, standing=Standing.ADDS, held_urn=moved, adds=lacks)
+    differences = unpredicted(sl.diff(as_written(found.artefact, target), found.held, ids=True), expected)
+    standing = Standing.IDENTICAL if len(differences) == 0 else Standing.CHANGED
+    return Looked(urn=urn, standing=standing, held_urn=moved, differences=differences)
+
+
+def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tuple[DryRun, Adding | None]:
     """Look up every migrated artefact in an FMR, writing nothing.
+
+    What the FMR holds is compared with what sdmxlib expects it to hold
+    under the action a load would use (`Applied.expected_for`): added to, an
+    agency scheme keeps the agencies it held, and that is no change.
 
     Args:
         migration: What `migrate` made.
@@ -131,28 +154,15 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> DryR
         url: Its root, for the report.
 
     Returns:
-        Where each artefact stands.
+        Where each artefact stands; and, for an FMR that is only added to,
+        the load to make of it (`load.Adding`): what to send, and the
+        artefacts the FMR holds, as it serves them.
     """
-    looked: list[Looked] = []
-    holds: list[str] = []
-    for artefact in migration.message.all_artefacts():
-        urn = str(artefact.urn)
-        expected = migration.expected.get(urn)
-        candidates = (urn,) if expected is None or expected.held is None else (urn, expected.held)
-        held, held_urn, reason = _held(fmr.registry, candidates)
-        moved = None if held_urn == urn else held_urn
-        if reason != "":
-            looked.append(Looked(urn=urn, standing=Standing.UNREAD, reason=reason))
-        elif held is None or held_urn is None:
-            looked.append(Looked(urn=urn, standing=Standing.NEW))
-        elif len(lacks := _lacks(artefact, held)) > 0:
-            holds.extend((held_urn, *_declared(held, held_urn)))
-            looked.append(Looked(urn=urn, standing=Standing.ADDS, held_urn=moved, adds=lacks))
-        else:
-            holds.extend((held_urn, *_declared(held, held_urn)))
-            differences = unpredicted(sl.diff(as_written(artefact, migration.target), held, ids=True), expected)
-            standing = Standing.IDENTICAL if len(differences) == 0 else Standing.CHANGED
-            looked.append(Looked(urn=urn, standing=standing, held_urn=moved, differences=differences))
+    action = fmr.write.action
+    found = [_find(artefact, migration, fmr.registry) for artefact in migration.message.all_artefacts()]
+    holds = [one.held for one in found if one.held is not None]
+    whole = migration.applied.expected_for(action=action, held=holds)
+    looked = [_stand(one, whole.get(str(one.artefact.urn)), migration.target) for one in found]
     report = migration.report
     dry = DryRun(
         run=report.run,
@@ -162,15 +172,15 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> DryR
         fmr=fmr.version,
         write=fmr.write,
         artefacts=tuple(looked),
-        held=tuple(holds),
     )
-    predictions = migration.applied.expected_for(action=fmr.write.action, held=dry.held, only=dry.sends)
+    predictions = migration.applied.expected_for(action=action, held=holds, only=dry.sends)
     refused = {
         urn: "" if expected.reason is None else expected.reason
         for urn, expected in predictions.items()
         if expected.verdict == Prediction.REFUSED
     }
-    return msgspec.structs.replace(dry, refused=refused)
+    adding = None if fmr.write is Write.REPLACE else Adding(dry.sends, tuple(holds))
+    return msgspec.structs.replace(dry, refused=refused), adding
 
 
 def dry_run_lines(dry: DryRun) -> Iterator[str]:
