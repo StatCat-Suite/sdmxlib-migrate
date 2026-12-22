@@ -1,0 +1,53 @@
+# Agency names for the worked example (docs/tutorial.md). The demo space does
+# not publish a name for most of its agencies, and SDMX requires one for each
+# agency a scheme declares, so `apply` blocks until each has one.
+#
+# These are placeholders, good for a practice load into a local FMR and
+# nothing else: a real migration asks each agency's owner for its name.
+
+"ABS" = { en = "Australian Bureau of Statistics" }
+"CH1.AMWO" = { en = "CH1.AMWO (placeholder name)" }
+"OECD.CFE.EDS" = { en = "OECD.CFE.EDS (placeholder name)" }
+"OECD.DCD.FSD" = { en = "OECD.DCD.FSD (placeholder name)" }
+"OECD.ELS.HD" = { en = "OECD.ELS.HD (placeholder name)" }
+"OECD.ELS.SAE" = { en = "OECD.ELS.SAE (placeholder name)" }
+"OECD.GOV.GIP" = { en = "OECD.GOV.GIP (placeholder name)" }
+"OECD.GOV.PSI" = { en = "OECD.GOV.PSI (placeholder name)" }
+"OECD.GOV.SIGM" = { en = "OECD.GOV.SIGM (placeholder name)" }
+"OECD.STI.STP" = { en = "OECD.STI.STP (placeholder name)" }
+"OECD.TAD.AGR" = { en = "OECD.TAD.AGR (placeholder name)" }
+"OECD.WISE.RSB" = { en = "OECD.WISE.RSB (placeholder name)" }
+"OECD.WISE" = { en = "OECD.WISE (placeholder name)" }
+"SDD.SDPS" = { en = "SDD.SDPS (placeholder name)" }
+"AGENCY" = { en = "AGENCY (placeholder name)" }
+"BMS" = { en = "BMS (placeholder name)" }
+"CBS" = { en = "CBS (placeholder name)" }
+"CL1" = { en = "CL1 (placeholder name)" }
+"INSTRUCTOR" = { en = "INSTRUCTOR (placeholder name)" }
+"ISSA" = { en = "ISSA (placeholder name)" }
+"JENS" = { en = "JENS (placeholder name)" }
+"JENS2" = { en = "JENS2 (placeholder name)" }
+"JENSMETATECH" = { en = "JENSMETATECH (placeholder name)" }
+"MA" = { en = "MA (placeholder name)" }
+"MOL" = { en = "MOL (placeholder name)" }
+"OEI" = { en = "OEI (placeholder name)" }
+"REDP" = { en = "REDP (placeholder name)" }
+"SDD" = { en = "SDD (placeholder name)" }
+"SISCC" = { en = "SISCC (placeholder name)" }
+"STATCAN" = { en = "STATCAN (placeholder name)" }
+"STATSNZ" = { en = "STATSNZ (placeholder name)" }
+"SV110" = { en = "SV110 (placeholder name)" }
+"TNSO" = { en = "TNSO (placeholder name)" }
+"UNICEF_TEST" = { en = "UNICEF_TEST (placeholder name)" }
+"WB_TRAIN" = { en = "WB_TRAIN (placeholder name)" }
+"SISCC.A11Y" = { en = "SISCC.A11Y (placeholder name)" }
+"CH1:AGENCIES" = { en = "CH1:AGENCIES (placeholder name)" }
+"OECD.CFE:AGENCIES" = { en = "OECD.CFE:AGENCIES (placeholder name)" }
+"OECD.DCD:AGENCIES" = { en = "OECD.DCD:AGENCIES (placeholder name)" }
+"OECD.ELS:AGENCIES" = { en = "OECD.ELS:AGENCIES (placeholder name)" }
+"OECD.GOV:AGENCIES" = { en = "OECD.GOV:AGENCIES (placeholder name)" }
+"OECD.STI:AGENCIES" = { en = "OECD.STI:AGENCIES (placeholder name)" }
+"OECD.TAD:AGENCIES" = { en = "OECD.TAD:AGENCIES (placeholder name)" }
+"OECD.WISE:AGENCIES" = { en = "OECD.WISE:AGENCIES (placeholder name)" }
+"SDD:AGENCIES" = { en = "SDD:AGENCIES (placeholder name)" }
+"SISCC:AGENCIES" = { en = "SISCC:AGENCIES (placeholder name)" }

@@ -1,5 +1,9 @@
 # sdmxlib-migrate
 
+[![Docs](https://github.com/StatCat-Suite/sdmxlib-migrate/actions/workflows/docs.yml/badge.svg)](https://statcat-suite.github.io/sdmxlib-migrate/)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+
 Migrate an SDMX catalogue to a target: SDMX 3.0, and a registry such as the
 Fusion Metadata Registry (FMR). It is the workflow around
 [sdmxlib](https://github.com/StatCat-Suite/sdmxlib)'s migration planner
@@ -58,9 +62,10 @@ sdmxlib-migrate pull -c examples/sources.toml     # data/raw/siscc-demo/<when>/
 sdmxlib-migrate assess -c examples/sources.toml   # data/assess/<run>/decisions-siscc-demo.xlsx
 ```
 
-The demo space holds about 3,100 artefacts. Assessing it gives some 2,000
-decisions, 4,200 automatic changes, and a list of what blocks: among them
-the 45 agencies FMR must declare, which the demo does not name. Name them in
+The demo space holds about 3,100 artefacts. Assessing it gives 11 policies
+to answer (some 2,000 per-artefact decisions, each following its policy),
+4,200 automatic changes, and a list of what blocks: among them the 45
+agencies FMR must declare, which the demo does not name. Name them in
 `agencies.toml`, answer the workbook, then:
 
 ```bash
@@ -71,6 +76,11 @@ sdmxlib-migrate apply data/assess/<run>/answers-siscc-demo.toml -c examples/sour
 (On 2026-12-18 the demo's own NSI failed to serve one hierarchical
 codelist. `pull` reports it and exits non-zero; `assess` lists it as a
 blocked finding.)
+
+The [tutorial](https://statcat-suite.github.io/sdmxlib-migrate/tutorial/) walks through all of it, into a local FMR,
+with the files in [`examples/siscc-demo/`](examples/siscc-demo): a sources
+file, a name for every agency (placeholders) and an answer to every policy.
+`just docs` serves it as a site.
 
 ## Assessing
 

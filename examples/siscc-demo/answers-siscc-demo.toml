@@ -1,0 +1,129 @@
+# Answers for siscc-demo: `sdmxlib-migrate apply` and `deploy` take this file,
+# and `assess --from` its directory. An entry commented out is unanswered: uncomment it
+# and give its choice. `choice = ""` is also unanswered.
+format = "1"
+run = "siscc-demo@20261218T215234Z~sdmxlib-0.103.0~fmr-12.5.0"
+source = "siscc-demo"
+# The automatic changes not to apply, by key.
+held_back = [
+]
+
+# version.non-final, for 1661 artefact(s): Non-final version: the answer for every artefact below, unless a row answers it.
+# draft (recommended); final; omit
+[policies."siscc-demo:version.non-final:policy"]
+choice = "draft"
+decided_by = "sdmxlib"
+
+# version.semantic-non-final, for 27 artefact(s): Non-final three-part version: the answer for every artefact below, unless a row answers it.
+# draft (recommended); final; omit
+[policies."siscc-demo:version.semantic-non-final:policy"]
+choice = "draft"
+decided_by = "sdmxlib"
+
+# version.semantic-clash, for 5 artefact(s): Legacy and semantic version of one artefact: the answer for every artefact below, unless a row answers it.
+# keep-legacy; bump; keep-semantic; omit
+[policies."siscc-demo:version.semantic-clash:policy"]
+choice = "bump"
+decided_by = "practice run"
+notes = "Keep both contents: the legacy one moves to the next free minor, so references to it still load."
+
+# version.external, for 1 artefact(s): Version of an artefact held elsewhere: the answer for every artefact below, unless a row answers it.
+# final; draft; leave
+[policies."siscc-demo:version.external:policy"]
+choice = "draft"
+decided_by = "practice run"
+notes = "Its owner's other metadata structures are drafts; it is not in the source, so what references it is refused either way."
+
+# fmr.actual-constraint, for 256 artefact(s): Actual data constraint: the answer for every artefact below, unless a row answers it.
+# omit (recommended); keep
+[policies."siscc-demo:fmr.actual-constraint:policy"]
+choice = "omit"
+decided_by = "sdmxlib"
+
+# fmr.next-major, for 31 artefact(s): Change short of the next major version: the answer for every artefact below, unless a row answers it.
+# major (recommended); omit-earlier; keep
+[policies."siscc-demo:fmr.next-major:policy"]
+choice = "major"
+decided_by = "sdmxlib"
+
+# fmr.id-case, for 35 artefact(s): Lower-case letters in an id: the answer for every artefact below, unless a row answers it.
+# rename (recommended); accept
+[policies."siscc-demo:fmr.id-case:policy"]
+choice = "rename"
+decided_by = "sdmxlib"
+
+# fmr.partial-codelist, for 1 artefact(s): Partial codelist: the answer for every artefact below, unless a row answers it.
+# strip; omit (recommended); keep
+[policies."siscc-demo:fmr.partial-codelist:policy"]
+choice = "strip"
+decided_by = "practice run"
+notes = "Not the recommendation: a data structure references this codelist, so keep it, without the partial flag."
+
+# fmr.empty-constraint, for 13 artefact(s): Empty constraint: the answer for every artefact below, unless a row answers it.
+# omit (recommended); keep
+[policies."siscc-demo:fmr.empty-constraint:policy"]
+choice = "omit"
+decided_by = "sdmxlib"
+
+# fmr.repeated-concept, for 1 artefact(s): Concept id used by two top-level metadata attributes: the answer for every artefact below, unless a row answers it.
+# omit; keep
+[policies."siscc-demo:fmr.repeated-concept:policy"]
+choice = "omit"
+decided_by = "practice run"
+notes = "FMR refuses it as it is; fixing it is its owner's."
+
+# fmr.unstable-reference, for 9 artefact(s): Final artefact referencing a draft: the answer for every artefact below, unless a row answers it.
+# draft-referrer (recommended); stabilise; omit-referrer; keep
+[policies."siscc-demo:fmr.unstable-reference:policy"]
+choice = "draft-referrer"
+decided_by = "sdmxlib"
+
+# version.semantic-clash: urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_DECIMALS(1.0)
+# CH1:CL_DECIMALS is held at 1.0 and at 1.0.0, and 3.x numbers 1.0 as 1.0.0; they differ in 18 place(s). Which version does CH1:CL_DECIMALS(1.0) become?
+# keep-legacy; bump; keep-semantic; omit; follow-policy: as its policy is answered
+[questions."siscc-demo:version.semantic-clash@urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_DECIMALS(1.0)"]
+choice = "follow-policy"
+decided_by = "practice run"
+
+# version.semantic-clash: urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_FREQ(2.0)
+# CH1:CL_FREQ is held at 2.0 and at 2.0.0, and 3.x numbers 2.0 as 2.0.0; they differ in 1 place(s). Which version does CH1:CL_FREQ(2.0) become?
+# keep-legacy; bump; keep-semantic; omit; follow-policy: as its policy is answered
+[questions."siscc-demo:version.semantic-clash@urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_FREQ(2.0)"]
+choice = "follow-policy"
+decided_by = "practice run"
+
+# version.semantic-clash: urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_OBS_STATUS(1.0)
+# CH1:CL_OBS_STATUS is held at 1.0 and at 1.0.0, and 3.x numbers 1.0 as 1.0.0; they differ in 42 place(s). Which version does CH1:CL_OBS_STATUS(1.0) become?
+# keep-legacy; bump; keep-semantic; omit; follow-policy: as its policy is answered
+[questions."siscc-demo:version.semantic-clash@urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_OBS_STATUS(1.0)"]
+choice = "follow-policy"
+decided_by = "practice run"
+
+# version.semantic-clash: urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_UNIT_MEASURE(1.0)
+# CH1:CL_UNIT_MEASURE is held at 1.0 and at 1.0.0, and 3.x numbers 1.0 as 1.0.0; they differ in 26 place(s). Which version does CH1:CL_UNIT_MEASURE(1.0) become?
+# keep-legacy; bump; keep-semantic; omit; follow-policy: as its policy is answered
+[questions."siscc-demo:version.semantic-clash@urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_UNIT_MEASURE(1.0)"]
+choice = "follow-policy"
+decided_by = "practice run"
+
+# version.semantic-clash: urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_UNIT_MULT(1.1)
+# CH1:CL_UNIT_MULT is held at 1.1 and at 1.1.0, and 3.x numbers 1.1 as 1.1.0; the two are equal. Which version does CH1:CL_UNIT_MULT(1.1) become?
+# keep-legacy; bump; keep-semantic; omit; follow-policy: as its policy is answered
+[questions."siscc-demo:version.semantic-clash@urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_UNIT_MULT(1.1)"]
+choice = "keep-semantic"
+decided_by = "practice run"
+notes = "1.1 and 1.1.0 are equal, so one is enough."
+
+# version.external: urn:sdmx:org.sdmx.infomodel.metadatastructure.MetadataStructure=STATSNZ:MSD_CEN18_EDU_001(1.0)
+# STATSNZ:MSD_CEN18_EDU_001(1.0) is referenced and not in the message, so its isFinal is unknown. Which 3.x version do references to it name?
+# final; draft; leave; follow-policy: as its policy is answered
+[questions."siscc-demo:version.external@urn:sdmx:org.sdmx.infomodel.metadatastructure.MetadataStructure=STATSNZ:MSD_CEN18_EDU_001(1.0)"]
+choice = "follow-policy"
+decided_by = "practice run"
+
+# fmr.repeated-concept: urn:sdmx:org.sdmx.infomodel.metadatastructure.MetadataStructure=LU1:MSD_TEST(1.0)
+# LU1:MSD_TEST(1.0): FMR refuses a metadata structure with two top-level metadata attributes whose concepts have one id ('Multiple references to the same concept id') (CONTACT: CONTACT and CONTACT1 and CONTACT2). What should happen to it?
+# omit; keep; follow-policy: as its policy is answered
+[questions."siscc-demo:fmr.repeated-concept@urn:sdmx:org.sdmx.infomodel.metadatastructure.MetadataStructure=LU1:MSD_TEST(1.0)"]
+choice = "follow-policy"
+decided_by = "practice run"

@@ -13,6 +13,9 @@ dist/
 coverage.xml
 htmlcov/
 
+# The docs site, built by `just docs-build`
+site/
+
 # Resolved fresh, as a user's install is (as sdmxlib does)
 uv.lock
 
