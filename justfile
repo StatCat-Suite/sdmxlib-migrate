@@ -2,7 +2,11 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 set dotenv-load
 
 export FMR_PORT := env("FMR_PORT", "8180")
-compose := "docker compose -f deploy/fmr/compose.yaml"
+compose_file := "deploy/fmr/compose.yaml"
+compose := "docker compose -f " + compose_file
+# Without the compose plugin (a bare docker CLI, as with Colima), the same container with plain docker.
+has_compose := "docker compose version >/dev/null 2>&1"
+fmr_container := "sdmxlib-migrate-fmr-1"
 
 default:
     @just --list
@@ -85,7 +89,20 @@ docs-build:
 # Start the local FMR and wait until it answers
 [group('fmr')]
 fmr-up:
-    {{ compose }} up -d
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if {{ has_compose }}; then
+        {{ compose }} up -d
+    elif [[ -n "$(docker ps -aq -f name='^{{ fmr_container }}$')" ]]; then
+        docker start {{ fmr_container }} >/dev/null
+    else
+        # The image compose.yaml pins, so the pin stays in one place.
+        image="${FMR_IMAGE:-$(sed -n 's/.*image: \${FMR_IMAGE:-\(.*\)}.*/\1/p' {{ compose_file }})}"
+        docker run -d --name {{ fmr_container }} -p "127.0.0.1:${FMR_PORT}:8080" --restart unless-stopped "$image" >/dev/null
+    fi
+    just _fmr-wait
+
+_fmr-wait:
     @echo "waiting for FMR on 127.0.0.1:${FMR_PORT} (first start takes a minute or two)..."
     @for _ in $(seq 1 90); do \
         if uv run sdmxlib-migrate fmr info 2>/dev/null; then exit 0; fi; sleep 2; \
@@ -104,16 +121,16 @@ deploy WORKBOOK TO="local":
 # Stop the local FMR, keeping its container
 [group('fmr')]
 fmr-down:
-    {{ compose }} stop
+    if {{ has_compose }}; then {{ compose }} stop; else docker stop {{ fmr_container }}; fi
 
 # Remove the local FMR and everything loaded into it
 [group('fmr')]
 fmr-reset:
-    {{ compose }} down --volumes
+    if {{ has_compose }}; then {{ compose }} down --volumes; else docker rm -f -v {{ fmr_container }}; fi
 
 [group('fmr')]
 fmr-logs:
-    {{ compose }} logs -f fmr
+    if {{ has_compose }}; then {{ compose }} logs -f fmr; else docker logs -f {{ fmr_container }}; fi
 
 # ── release ──────────────────────────────────────────────────────────────────
 

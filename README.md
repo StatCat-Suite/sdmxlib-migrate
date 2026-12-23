@@ -253,8 +253,10 @@ just fmr-down    # stop it; `just fmr-reset` also discards what was loaded
 
 `verify` never goes to a shared or production FMR: it replaces what an
 agency maintains there, and `deploy` only adds to one. The image is pinned
-exactly in `deploy/fmr/compose.yaml` (override with `FMR_IMAGE`). FMR is
-free to use under the BIS SDMX Community Tools Public License.
+exactly in `deploy/fmr/compose.yaml` (override with `FMR_IMAGE`). The `fmr-*`
+recipes use `docker compose` where it is installed, and otherwise run the
+same container with plain `docker` (a bare Docker CLI, as with Colima). FMR
+is free to use under the BIS SDMX Community Tools Public License.
 
 ## Contributing
 
