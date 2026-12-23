@@ -29,7 +29,7 @@ from sdmxlib_migrate.apply import report_lines as apply_lines
 from sdmxlib_migrate.assess import RunIdError, Subject, parse_run_id, sdmxlib_version, summarise
 from sdmxlib_migrate.assess import assess as assess_subjects
 from sdmxlib_migrate.assessment import Assessment
-from sdmxlib_migrate.catalogue import Member, catalogue_report, catalogue_text
+from sdmxlib_migrate.catalogue import ConflictError, Member, blocking, catalogue_report, catalogue_text
 from sdmxlib_migrate.catalogue import report_lines as catalogue_lines
 from sdmxlib_migrate.config import (
     LOCAL,
@@ -338,6 +338,8 @@ def catalogue_command(
     for line in catalogue_lines(report):
         typer.echo(line)
     typer.echo(f"  {directory}")
+    if (err := blocking(report)) is not None:
+        _fail(err, EXIT_FAILED)
 
 
 @app.command("verify")
@@ -570,6 +572,13 @@ def deploy_command(
         for line in dry_run_lines(dry):
             typer.echo(line)
         typer.echo(f"  {path}")
+        if len(conflicts := dry.conflicts) > 0:
+            named = ", ".join(a.urn.split("=", 1)[1] for a in conflicts)
+            msg = (
+                f"{to} holds {len(conflicts)} of these artefacts with other content, and nothing chooses between "
+                f"them: settle each where it is maintained, then deploy again; nothing was sent ({named[:2000]})"
+            )
+            _fail(ConflictError(msg), EXIT_FAILED)
         if len(dry.sends) == 0:
             typer.echo(f"Nothing to send: {to} holds every artefact.")
             return

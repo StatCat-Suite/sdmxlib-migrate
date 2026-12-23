@@ -8,7 +8,7 @@ import sdmxlib as sl
 
 from sdmxlib_migrate.answers import CATALOGUE, Answer, Answers, Catalogue, inherit, load_catalogue
 from sdmxlib_migrate.assess import Subject, assess
-from sdmxlib_migrate.catalogue import CatalogueReport, Member, catalogue_report, catalogue_text
+from sdmxlib_migrate.catalogue import CatalogueReport, ConflictError, Member, blocking, catalogue_report, catalogue_text
 from sdmxlib_migrate.config import Fmr
 from sdmxlib_migrate.holdings import Holdings, read_holdings
 from tests.fixture import NAMES, SOURCE, pull_fixture
@@ -65,6 +65,17 @@ def test_an_artefact_held_differently_blocks_only_a_registry_receiving_both(tmp_
     assert conflict.urn.endswith("STC:CL_A(1.0)")
     assert conflict.differ == {"other": ("Codelist.name (text)",)}
     assert conflict.registries == ("both",)
+
+
+def test_a_blocking_conflict_is_an_error_naming_it_and_drift_is_not(tmp_path: Path) -> None:
+    read = members(tmp_path)
+    apart = {"apart": Fmr(url="https://b.example", sources=("fixture",))}
+    assert blocking(report(read, apart)) is None
+    err = blocking(report(read, {"both": Fmr(url="https://a.example"), **apart}))
+    assert isinstance(err, ConflictError)
+    assert str(err).startswith("1 artefacts are held differently by sources one registry receives")
+    assert "nothing chooses between them" in str(err)
+    assert "STC:CL_A(1.0) (fixture, other to both)" in str(err)
 
 
 def test_the_catalogue_template_parses_and_answers_nothing_until_uncommented(tmp_path: Path) -> None:

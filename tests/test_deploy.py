@@ -247,6 +247,43 @@ def test_deploy_to_a_shared_fmr_sends_nothing_unless_the_name_is_typed(
     assert fake.submissions == 0
 
 
+def test_deploy_to_a_shared_fmr_holding_an_artefact_otherwise_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = shipped()
+    first, again = tmp_path / "first", tmp_path / "again"
+    first.mkdir()
+    again.mkdir()
+    _ = _deploy(first, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    # Another source's version of STC:CL_A, or one changed on the registry: which is right is a person's call.
+    original, body = fake.held["STC", "CL_A", "1.0.0"]
+    renamed = re.sub(rb"(<com:Name[^>]*>)[^<]*", rb"\g<1>Held otherwise", body, count=1)
+    fake.held["STC", "CL_A", "1.0.0"] = (original, renamed)
+    del fake.held["STC", "CL_B", "1.0.0"]
+    sent = fake.submissions
+    output = _deploy(again, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    assert output.startswith("1\n"), output
+    assert "changed STC:CL_A(1.0.0)" in output
+    assert "shared holds 1 of these artefacts with other content, and nothing chooses between them" in output
+    assert "nothing was sent (STC:CL_A(1.0.0))" in output
+    assert fake.submissions == sent
+    assert ("STC", "CL_B", "1.0.0") not in fake.held
+
+
+def test_deploy_to_local_replaces_what_it_holds_otherwise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeFmr()
+    first, again = tmp_path / "first", tmp_path / "again"
+    first.mkdir()
+    again.mkdir()
+    _ = _deploy(first, monkeypatch, fake, "--to", "local", "--confirm", "local")
+    key = next(k for k in sorted(fake.held) if b"<com:Name" in fake.held[k][1])
+    original, body = fake.held[key]
+    fake.held[key] = (original, re.sub(rb"(<com:Name[^>]*>)[^<]*", rb"\g<1>Held otherwise", body, count=1))
+    output = _deploy(again, monkeypatch, fake, "--to", "local", "--confirm", "local")
+    assert output.startswith("0\n"), output
+    assert "nothing chooses" not in output
+
+
 def test_deploy_refuses_a_source_the_registry_does_not_receive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output = _deploy(tmp_path, monkeypatch, FakeFmr(), "--to", "elsewhere-only")
     assert output.startswith("2\n")

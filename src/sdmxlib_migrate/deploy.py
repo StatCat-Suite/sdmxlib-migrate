@@ -13,7 +13,11 @@ scheme the FMR holds without every agency the migration declares, one that
 - any other FMR is only added to (`Write.APPEND`): the new artefacts, and
   the agencies its agency schemes lack (`DryRun.sends`, through
   `FmrRegistry.submit(only=)`), and nothing it holds is replaced. sdmxlib
-  adds the agencies and keeps every one the FMR declares.
+  adds the agencies and keeps every one the FMR declares. What it holds
+  with other content (`DryRun.conflicts`: another source's version, or one
+  changed there) stops the deploy before anything is sent: what references
+  it would load against content it was not made for, and which is right is
+  a person's call.
 
 The dry run also says what sdmxlib expects FMR to refuse of what would be
 sent (`Applied.expected_for`), from the artefacts the FMR was found to hold.
@@ -82,6 +86,13 @@ class DryRun(msgspec.Struct, frozen=True, kw_only=True):
     """What sdmxlib expects FMR to refuse of what deploying sends, each with why."""
     granularity: Granularity = "artefact"
     """How deploying sends it: as one message where sdmxlib expects more of it accepted that way."""
+
+    @property
+    def conflicts(self) -> tuple[Looked, ...]:
+        """What an FMR that is only added to holds with other content: a person settles each, nothing replaces it."""
+        if self.write is Write.REPLACE:
+            return ()
+        return tuple(a for a in self.artefacts if a.standing is Standing.CHANGED)
 
     @property
     def sends(self) -> tuple[str, ...]:
