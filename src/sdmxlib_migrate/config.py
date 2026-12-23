@@ -92,6 +92,9 @@ class Fmr(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True)
     """Environment variable holding the admin password."""
     sources: tuple[SourceId, ...] | None = None
     """The sources deployed to it; every one when left out."""
+    omit_unnamed: bool = False
+    """Whether a deploy to it leaves out what an agency with no name in agencies.toml maintains, rather than
+    stopping: for an FMR people look over while a name is still being decided, not one meant to last."""
 
     def receives(self, source: str) -> bool:
         """Whether a source is deployed to it.

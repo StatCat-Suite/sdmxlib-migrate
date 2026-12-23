@@ -83,12 +83,19 @@ def test_a_shared_fmr_would_be_sent_only_what_it_does_not_hold(migrated: Migrati
     assert "replaces nothing" in "\n".join(dry_run_lines(dry))
 
 
-def _deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeFmr, *args: str, given: str = "") -> str:
+def _deploy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeFmr, *args: str, given: str = "", unnamed: bool = False
+) -> str:
     # `deploy` of the fixture's answered workbook, against the fake FMR: its exit code, then its output.
+    # `unnamed` leaves TEST, which maintains TEST:CL_T, with no name.
     config = _fixture_config(tmp_path)
+    if unnamed:
+        toml = config.read_text(encoding="utf-8").replace('test_agencies = ["TEST"]\n', "")
+        _ = config.write_text(toml, encoding="utf-8")
     shared = (
         '[registries.shared]\nurl = "https://fmr.example.ca"\n'
         '[registries.elsewhere-only]\nurl = "https://x.example"\nsources = []\n'
+        '[registries.review]\nurl = "https://review.example.ca"\nomit_unnamed = true\n'
     )
     _ = config.write_text(config.read_text(encoding="utf-8") + shared, encoding="utf-8")
     pulls = tmp_path / "pulls"
@@ -160,6 +167,28 @@ def test_deploy_to_local_expects_the_agencies_it_ships_with_kept(
     (path,) = (tmp_path / "deploy").glob("*/fixture/local/load~fmr-12.5.0.json")
     report = msgspec.json.Decoder(LoadReport).decode(path.read_bytes())
     assert [a.urn for a in report.artefacts if len(a.unpredicted) > 0] == [], output
+
+
+def test_deploy_stops_on_an_agency_with_no_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeFmr()
+    output = _deploy(tmp_path, monkeypatch, fake, "--to", "shared", "--confirm", "shared", unnamed=True)
+    assert output.startswith("2\n"), output
+    assert "name it in agencies.toml" in output
+    assert fake.submissions == 0
+
+
+def test_a_registry_can_leave_out_what_an_agency_with_no_name_maintains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A registry that says so leaves TEST:CL_T out; named, it is sent.
+    fake = shipped()
+    output = _deploy(tmp_path, monkeypatch, fake, "--to", "review", "--confirm", "review", unnamed=True)
+    assert output.startswith("0\n"), output
+    assert "left out for want of a name in agencies.toml: TEST in SDMX:AGENCIES" in output
+    assert all(agency != "TEST" for agency, _, _ in fake.held)
+    (path,) = (tmp_path / "deploy").glob("*/fixture/review/dry-run.json")
+    dry = msgspec.json.Decoder(DryRun).decode(path.read_bytes())
+    assert dry.unnamed == ("TEST in SDMX:AGENCIES",)
 
 
 def test_confirm_must_name_the_same_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

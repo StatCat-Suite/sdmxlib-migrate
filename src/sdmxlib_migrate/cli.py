@@ -436,12 +436,17 @@ def _answered(path: Path, config: Path, pulls: Path) -> tuple[Meta, Subject, Ass
     return meta, subject, assessment, _inherit(answers, _catalogue(config), assessment)
 
 
-def _migration(path: Path, config: Path, pulls: Path) -> tuple[Meta, Migration]:
+def _migration(
+    path: Path, config: Path, pulls: Path, *, omit_unnamed: bool = False
+) -> tuple[Meta, Migration, tuple[str, ...]]:
+    # The migration, and the agencies with no name what they maintain was left out for (`omit_unnamed`).
     meta, subject, assessment, answers = _answered(path, config, pulls)
+    unnamed = tuple(sorted(_unnamed(assessment, meta.source))) if omit_unnamed else ()
     try:
-        return meta, migrate(subject, assessment, answers, sdmxlib=sdmxlib_version())
+        migration = migrate(subject, assessment, answers, sdmxlib=sdmxlib_version(), omit_unnamed=omit_unnamed)
     except ApplyError as err:
         _fail(err, EXIT_BAD_INPUT)
+    return meta, migration, unnamed
 
 
 def _fmr_release(parsed: Config) -> str:
@@ -488,7 +493,7 @@ def apply_command(
     out: Annotated[Path, typer.Option("--out", help="Where migrations go.")] = Path("data/apply"),
 ) -> None:
     """Apply a source's answers: write its structures for the target, and the archive of what is left out."""
-    meta, migration = _migration(answered, config, pulls)
+    meta, migration, _ = _migration(answered, config, pulls)
     directory = out / meta.run / meta.source
     write_migration(migration, directory)
     mapped = renames(migration.report)
@@ -551,7 +556,9 @@ def deploy_command(
     """Deploy a source's answers to an FMR: a dry run first, then, confirmed, the load and its read-back.
 
     A local FMR is replaced in. Any other is only added to: what it does not
-    hold, and nothing it holds is replaced.
+    hold, and nothing it holds is replaced. An agency with no name stops the
+    deploy, as it stops `apply`, unless the FMR's `omit_unnamed` leaves out
+    what it maintains.
     """
     parsed = _config(config)
     fmr = _registry(parsed, to)
@@ -562,11 +569,12 @@ def deploy_command(
         _fail(FmrError(f"{to} does not receive {meta.source}: its sources are {receives}"), EXIT_BAD_INPUT)
     if confirm is not None and confirm != to:
         _fail(FmrError(f"--confirm {confirm!r} is not --to {to!r}"), EXIT_BAD_INPUT)
-    meta, migration = _migration(answered, config, pulls)
+    meta, migration, unnamed = _migration(answered, config, pulls, omit_unnamed=fmr.omit_unnamed)
     directory = DEFAULT_DEPLOYS / meta.run / meta.source / to
     directory.mkdir(parents=True, exist_ok=True)
     with _connect(fmr, release) as connection:
         dry, sending = dry_run(migration, connection, to=to, url=fmr.url)
+        dry = msgspec.structs.replace(dry, unnamed=unnamed)
         path = directory / "dry-run.json"
         _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
         for line in dry_run_lines(dry):

@@ -29,3 +29,4 @@ credential_env = "FMR_PASSWORD"   # the container's default is "password"; put i
 # user = "deployer"
 # credential_env = "STAGING_FMR_PASSWORD"
 # sources = ["siscc-demo"]      # the sources it receives; every one when left out
+# omit_unnamed = true           # leave out what an agency agencies.toml does not name, rather than stop

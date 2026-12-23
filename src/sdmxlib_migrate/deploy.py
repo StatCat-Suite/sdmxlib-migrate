@@ -86,6 +86,8 @@ class DryRun(msgspec.Struct, frozen=True, kw_only=True):
     """What sdmxlib expects FMR to refuse of what deploying sends, each with why."""
     granularity: Granularity = "artefact"
     """How deploying sends it: as one message where sdmxlib expects more of it accepted that way."""
+    unnamed: tuple[str, ...] = ()
+    """The agencies with no name in agencies.toml whose artefacts were left out (`Fmr.omit_unnamed`)."""
 
     @property
     def conflicts(self) -> tuple[Looked, ...]:
@@ -251,6 +253,8 @@ def dry_run_lines(dry: DryRun) -> Iterator[str]:
             yield f"  unread {a.urn.split('=', 1)[1]}: {a.reason[:120]}"
         elif a.standing is Standing.ADDS:
             yield f"  adds agencies to {a.urn.split('=', 1)[1]}: {', '.join(a.adds)}"[:160]
+    if len(dry.unnamed) > 0:
+        yield f"  left out for want of a name in agencies.toml: {', '.join(dry.unnamed)}"[:400]
     if dry.write is Write.REPLACE:
         yield f"  deploying replaces: sends all {len(dry.sends)}, as {dry.to} is on this machine"
     else:

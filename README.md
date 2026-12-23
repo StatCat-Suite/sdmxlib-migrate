@@ -194,6 +194,13 @@ call.
 Agencies are added to an agency scheme it holds, `SDMX:AGENCIES` among
 them, and every agency it declares stays as it is.
 
+An agency with no name in agencies.toml stops the deploy, as it stops
+`apply`. A registry with `omit_unnamed = true` leaves out what such an
+agency maintains instead, as a test load does, and the dry run names each
+such agency (`unnamed` in `dry-run.json`). It is a setting of the FMR, not
+of one command: for an FMR people look over while a name is still being
+decided, not one meant to last.
+
 Adding is stricter than replacing. FMR refuses, under append, any version
 of an artefact it already holds at a stable version (`1.0.0` and up, no
 suffix), so of two stable versions of one artefact the second is refused,
