@@ -22,7 +22,7 @@ scheme the FMR holds without every agency the migration declares, one that
 The dry run also says what sdmxlib expects FMR to refuse of what would be
 sent (`Applied.expected_for`), from the artefacts the FMR was found to hold.
 Added to, the load is predicted sent one POST per artefact and as one
-message, and is sent the way sdmxlib expects more of it accepted (`Adding`):
+message, and is sent the way sdmxlib expects more of it accepted (`Sending`):
 FMR refuses a second stable version of an artefact sent after the first,
 and takes both in one message, but refuses the whole of a message when any
 of it is refused.
@@ -39,7 +39,7 @@ from attrs import frozen
 
 from sdmxlib_migrate.apply import Migration
 from sdmxlib_migrate.fmr import Connection, Write
-from sdmxlib_migrate.load import Adding, Granularity, Prediction, unpredicted
+from sdmxlib_migrate.load import Granularity, Prediction, Sending, unpredicted
 
 
 class Standing(StrEnum):
@@ -161,7 +161,7 @@ def _stand(found: _Found, expected: sl.migration.Expected | None, written: sl.Ma
     return Looked(urn=urn, standing=standing, held_urn=moved, differences=differences)
 
 
-def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tuple[DryRun, Adding | None]:
+def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tuple[DryRun, Sending]:
     """Look up every migrated artefact in an FMR, writing nothing.
 
     What the FMR holds is compared with what sdmxlib expects it to hold
@@ -175,9 +175,10 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tupl
         url: Its root, for the report.
 
     Returns:
-        Where each artefact stands; and, for an FMR that is only added to,
-        the load to make of it (`load.Adding`): what to send, and the
-        artefacts the FMR holds, as it serves them.
+        Where each artefact stands; and the load to make of it
+        (`load.Sending`): what to send, and the artefacts the FMR holds, as
+        it serves them, which the load's predictions depend on: replaced
+        in, FMR keeps the agencies its SDMX:AGENCIES declares.
     """
     action = fmr.write.action
     found = [_find(artefact, migration, fmr.registry) for artefact in migration.message.all_artefacts()]
@@ -200,8 +201,10 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tupl
         for urn, expected in predictions.items()
         if expected.verdict == Prediction.REFUSED
     }
-    adding = None if fmr.write is Write.REPLACE else Adding(dry.sends, tuple(holds), granularity)
-    return msgspec.structs.replace(dry, refused=refused, granularity=granularity), adding
+    only = None if fmr.write is Write.REPLACE else dry.sends
+    return msgspec.structs.replace(dry, refused=refused, granularity=granularity), Sending(
+        only, tuple(holds), granularity
+    )
 
 
 def _granularity(

@@ -136,7 +136,7 @@ def test_a_test_load_leaves_an_unnamed_sub_agency_out_instead(subject: Subject) 
 
 
 def test_a_semver_break_can_drop_the_earlier_version_instead(subject: Subject, assessed: Assessment) -> None:
-    migration = migrated(subject, assessed, overrides={"fixture:fmr.next-major:policy": "omit-earlier"})
+    migration = migrated(subject, assessed, overrides={"fixture:fmr.version-increment:policy": "omit-earlier"})
     result = fates(migration)
     assert result["STC:CL_B(1.0)"] == (Action.LEFT_OUT, None)
     assert result["STC:CL_B(1.1)"] == (Action.MIGRATED, "STC:CL_B(1.1.0)")

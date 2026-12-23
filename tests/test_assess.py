@@ -51,9 +51,9 @@ def test_sdmxlibs_plan_is_every_finding_but_ours(assessed: Assessment) -> None:
         f"fixture:version.semantic@{CL}=STC:CL_A(1.0)#version",
         f"fixture:version.semantic@{CL}=STC:CL_B(1.0)#version",
     ]
-    assert keys(assessed, "fmr.next-major") == [
-        "fixture:fmr.next-major:policy",
-        f"fixture:fmr.next-major@{CL}=STC:CL_B(1.1)",
+    assert keys(assessed, "fmr.version-increment") == [
+        "fixture:fmr.version-increment:policy",
+        f"fixture:fmr.version-increment@{CL}=STC:CL_B(1.1)",
     ]
     assert keys(assessed, "agency.omitted") == [
         f"fixture:agency.omitted@{CL}=TEST:CL_T(1.0)",
@@ -83,7 +83,7 @@ def test_each_rule_that_asks_has_one_policy_with_its_common_recommendation(asses
         "version.non-final": ("draft", 3, ["draft", "final", "omit"]),
         "version.external": (None, 1, ["final", "draft", "leave"]),
         "fmr.actual-constraint": ("omit", 1, ["omit", "keep"]),
-        "fmr.next-major": ("major", 1, ["major", "omit-earlier", "keep"]),
+        "fmr.version-increment": ("renumber", 1, ["renumber", "omit-earlier", "keep"]),
         "fmr.id-case": ("rename", 1, ["rename", "accept"]),
         "fmr.legacy-reference": ("omit", 1, ["omit", "keep"]),
     }

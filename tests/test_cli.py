@@ -125,7 +125,13 @@ def test_an_answered_workbook_applies_end_to_end(tmp_path: Path) -> None:
     out = tmp_path / "out"
     assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]).exit_code == 0
     book = out / _RUN_1 / "decisions-fixture.xlsx"
-    answered = ("version.non-final", "fmr.actual-constraint", "fmr.next-major", "fmr.id-case", "fmr.legacy-reference")
+    answered = (
+        "version.non-final",
+        "fmr.actual-constraint",
+        "fmr.version-increment",
+        "fmr.id-case",
+        "fmr.legacy-reference",
+    )
     for policy in answered:
         key = f"fixture:{policy}:policy"
         fill(book, "Policies", key, Choice=str(cell(book, "Policies", key, "Recommended")))
@@ -232,7 +238,7 @@ def _answered_workbook(tmp_path: Path) -> tuple[Path, Path, Path]:
     for policy in (
         "version.non-final",
         "fmr.actual-constraint",
-        "fmr.next-major",
+        "fmr.version-increment",
         "fmr.id-case",
         "fmr.legacy-reference",
     ):
@@ -282,7 +288,7 @@ def test_a_catalogue_beside_the_sources_file_answers_every_source(tmp_path: Path
     policies = {
         "version.non-final": "draft",
         "fmr.actual-constraint": "omit",
-        "fmr.next-major": "major",
+        "fmr.version-increment": "renumber",
         "fmr.id-case": "rename",
         "fmr.legacy-reference": "omit",
         "version.external": "leave",

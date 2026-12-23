@@ -566,7 +566,7 @@ def deploy_command(
     directory = DEFAULT_DEPLOYS / meta.run / meta.source / to
     directory.mkdir(parents=True, exist_ok=True)
     with _connect(fmr, release) as connection:
-        dry, adding = dry_run(migration, connection, to=to, url=fmr.url)
+        dry, sending = dry_run(migration, connection, to=to, url=fmr.url)
         path = directory / "dry-run.json"
         _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
         for line in dry_run_lines(dry):
@@ -585,7 +585,7 @@ def deploy_command(
         if confirm is None and not _confirmed(to, len(dry.sends), fmr.url):
             typer.echo("Stopped; nothing was sent.")
             return
-        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), adding=adding)
+        report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), sending=sending)
     _write_load(report, directory)
 
 
