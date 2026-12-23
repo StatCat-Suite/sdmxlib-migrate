@@ -167,34 +167,51 @@ def _agencies(fake: FakeFmr) -> list[str]:
 
 def test_deploy_to_a_shared_fmr_sends_what_it_does_not_hold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = shipped()
-    first, again = tmp_path / "first", tmp_path / "again"
-    first.mkdir()
-    again.mkdir()
-    output = _deploy(first, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    output = _deploy(tmp_path, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
     assert output.startswith("0\n"), output
     assert "dry run: 10 new, 1 adds agencies" in output
     assert "adds agencies to SDMX:AGENCIES(1.0): STC, CA1" in output
     assert "deploying adds: sends the 10 new, adds agencies to 1, and replaces nothing shared holds" in output
-    # Two stable versions of one codelist: added one at a time, FMR takes the second as replacing the first.
-    assert "sdmxlib expects FMR to refuse 3 of what is sent:" in output
-    assert "STC:CL_B(2.0.0): FMR holds it at the stable version 1.0.0" in output
-    assert fake.submissions == 11
+    # Two stable versions of one codelist: one at a time, FMR takes the second as replacing the first, so
+    # deploy sends them in one message, and both are held.
+    assert "sends it as one message" in output
+    assert "sdmxlib expects FMR to refuse" not in output
+    assert fake.submissions == 3  # each agency scheme on its own, as sdmxlib sends them, then one message
     assert _agencies(fake) == ["SDMX", "METATECH", "STC", "CA1"]
-    report = _report(first)
-    refused = ["STC:CL_B(2.0.0)", "STC:DSD_A(1.0.0)", "STC:DF_A(1.0.0)"]
-    assert [a.urn.split("=", 1)[1] for a in report.artefacts if a.verdict is Verdict.REFUSED] == refused
+    report = _report(tmp_path)
+    assert all(a.verdict is Verdict.ACCEPTED for a in report.artefacts)
     assert all(a.agrees for a in report.artefacts)
+    assert ("STC", "CL_B", "1.0.0") in fake.held
+    assert ("STC", "CL_B", "2.0.0") in fake.held
     # Read back on the load's own connection: the scheme as FMR holds it now, not as the dry run read it.
     (scheme,) = (a for a in report.artefacts if a.urn.endswith("SDMX:AGENCIES(1.0)"))
     assert list(scheme.differences) == ["AgencyScheme.agencies[METATECH] (only right)"]
+
+
+def test_deploy_to_a_shared_fmr_holding_a_stable_version_sends_one_artefact_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = shipped()
+    first, again = tmp_path / "first", tmp_path / "again"
+    first.mkdir()
+    again.mkdir()
+    _ = _deploy(first, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
+    # It holds STC:CL_B at 1.0.0, so under append it refuses 2.0.0, and in one message all four with it.
+    for key in (
+        ("STC", "CL_A", "1.0.0"),
+        ("STC", "CL_B", "2.0.0"),
+        ("STC", "DSD_A", "1.0.0"),
+        ("STC", "DF_A", "1.0.0"),
+    ):
+        del fake.held[key]
     held = dict(fake.held)
-    assert len(held) == 8
-    del fake.held["STC", "CL_A", "1.0.0"]
     output = _deploy(again, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
     assert output.startswith("0\n"), output
     assert "deploying adds: sends the 4 new, and replaces nothing shared holds" in output
-    assert fake.submissions == 15
-    assert fake.held == held
+    assert "sends it as one message" not in output
+    assert "STC:CL_B(2.0.0): FMR holds it at the stable version 1.0.0" in output
+    assert fake.submissions == 3 + 4
+    assert fake.held == {**held, ("STC", "CL_A", "1.0.0"): fake.held["STC", "CL_A", "1.0.0"]}
     report = _report(again)
     assert {a.urn.split("=", 1)[1]: a.verdict for a in report.artefacts} == {
         "STC:CL_A(1.0.0)": Verdict.ACCEPTED,
