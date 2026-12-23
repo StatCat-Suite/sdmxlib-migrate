@@ -11,7 +11,9 @@ gets two identities in the target. This reports, across the sources:
 - **conflicts**: one URN held by more than one source with different
   content (design and release drifting apart), with `sl.diff`'s paths. It
   is *blocking* where two of its sources are deployed to one registry,
-  which can hold one of them; elsewhere it is drift;
+  which can hold one of them; elsewhere it is drift. Nothing chooses
+  between them: a blocking conflict is an error (`ConflictError`) until a
+  person makes the sources agree;
 - **stale** catalogue entries, which no source asks any more.
 
 `catalogue_text` writes the catalogue answers back, with each shared
@@ -55,6 +57,13 @@ class Shared(msgspec.Struct, frozen=True, kw_only=True):
     def disagree(self) -> bool:
         """Whether two sources give different answers."""
         return len({a for a in self.answers.values() if a is not None}) > 1
+
+
+class ConflictError(Exception):
+    """Sources a registry receives hold one artefact differently, or the registry holds it otherwise.
+
+    Which one is right is a person's call: nothing here chooses.
+    """
 
 
 class Conflict(msgspec.Struct, frozen=True, kw_only=True):
@@ -182,6 +191,26 @@ def catalogue_report(
         conflicts=tuple(_conflicts(members, registries)),
         stale=tuple(_stale(members, catalogue)),
     )
+
+
+def blocking(report: CatalogueReport) -> ConflictError | None:
+    """The error to end with when a conflict blocks a registry, naming each.
+
+    Args:
+        report: The catalogue.
+
+    Returns:
+        The error, or None when no conflict blocks.
+    """
+    found = [c for c in report.conflicts if len(c.registries) > 0]
+    if len(found) == 0:
+        return None
+    named = "; ".join(f"{c.urn.split('=', 1)[1]} ({', '.join(c.sources)} to {', '.join(c.registries)})" for c in found)
+    msg = (
+        f"{len(found)} artefacts are held differently by sources one registry receives, and nothing chooses "
+        f"between them: make the sources agree, or stop sending both to one registry ({named[:2000]})"
+    )
+    return ConflictError(msg)
 
 
 def report_lines(report: CatalogueReport) -> Iterator[str]:

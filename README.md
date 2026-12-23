@@ -144,7 +144,9 @@ and copy beside the sources file.
 An artefact held differently blocks only where one registry receives two of
 the sources that hold it: each `[registries.<name>]` may list its `sources`
 (every source when left out), and `deploy` refuses a source its registry
-does not receive.
+does not receive. Nothing chooses between them: `catalogue` ends with an
+error naming each blocking conflict, until the sources agree or no
+registry receives both.
 
 ## Applying the answers
 
@@ -183,8 +185,12 @@ name to be typed (or `--confirm <name>`), loads, and reads back as `verify`
 does.
 
 The local FMR is replaced in. Any other FMR is only **added to**: only what
-it does not hold is sent, and nothing it holds is replaced; what differs is
-reported for a person to settle, and the load's report is of what was sent.
+it does not hold is sent, and nothing it holds is replaced; the load's
+report is of what was sent. If it holds any of the migration with other
+content (another source's version, or one changed there), the deploy stops
+after the dry run, naming each, and sends nothing: what references it would
+load against content it was not made for, and which is right is a person's
+call.
 Agencies are added to an agency scheme it holds, `SDMX:AGENCIES` among
 them, and every agency it declares stays as it is.
 
