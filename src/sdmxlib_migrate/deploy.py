@@ -17,11 +17,17 @@ scheme the FMR holds without every agency the migration declares, one that
 
 The dry run also says what sdmxlib expects FMR to refuse of what would be
 sent (`Applied.expected_for`), from the artefacts the FMR was found to hold.
+Added to, the load is predicted sent one POST per artefact and as one
+message, and is sent the way sdmxlib expects more of it accepted (`Adding`):
+FMR refuses a second stable version of an artefact sent after the first,
+and takes both in one message, but refuses the whole of a message when any
+of it is refused.
 """
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from enum import StrEnum
+from typing import Literal
 
 import msgspec
 import sdmxlib as sl
@@ -29,7 +35,7 @@ from attrs import frozen
 
 from sdmxlib_migrate.apply import Migration
 from sdmxlib_migrate.fmr import Connection, Write
-from sdmxlib_migrate.load import Adding, Prediction, unpredicted
+from sdmxlib_migrate.load import Adding, Granularity, Prediction, unpredicted
 
 
 class Standing(StrEnum):
@@ -74,6 +80,8 @@ class DryRun(msgspec.Struct, frozen=True, kw_only=True):
     artefacts: tuple[Looked, ...]
     refused: dict[str, str] = msgspec.field(default_factory=dict)
     """What sdmxlib expects FMR to refuse of what deploying sends, each with why."""
+    granularity: Granularity = "artefact"
+    """How deploying sends it: as one message where sdmxlib expects more of it accepted that way."""
 
     @property
     def sends(self) -> tuple[str, ...]:
@@ -175,14 +183,37 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tupl
         write=fmr.write,
         artefacts=tuple(looked),
     )
-    predictions = migration.applied.expected_for(action=action, held=holds, only=dry.sends)
+    granularity, predictions = _granularity(migration, action=action, held=holds, only=dry.sends, write=fmr.write)
     refused = {
         urn: "" if expected.reason is None else expected.reason
         for urn, expected in predictions.items()
         if expected.verdict == Prediction.REFUSED
     }
-    adding = None if fmr.write is Write.REPLACE else Adding(dry.sends, tuple(holds))
-    return msgspec.structs.replace(dry, refused=refused), adding
+    adding = None if fmr.write is Write.REPLACE else Adding(dry.sends, tuple(holds), granularity)
+    return msgspec.structs.replace(dry, refused=refused, granularity=granularity), adding
+
+
+def _granularity(
+    migration: Migration,
+    *,
+    action: Literal["replace", "append"],
+    held: Sequence[sl.MaintainableArtefact],
+    only: tuple[str, ...],
+    write: Write,
+) -> tuple[Granularity, dict[str, sl.migration.Expected]]:
+    # How to send a load, and its predictions sent so: replaced in, one POST per artefact; added to, as one
+    # message only where sdmxlib expects more of it accepted that way.
+    each = migration.applied.expected_for(action=action, held=held, only=only)
+    if write is Write.REPLACE:
+        return "artefact", each
+    whole = migration.applied.expected_for(action=action, held=held, only=only, granularity="message")
+    if _accepted(whole) > _accepted(each):
+        return "message", whole
+    return "artefact", each
+
+
+def _accepted(predictions: Mapping[str, sl.migration.Expected]) -> int:
+    return sum(1 for expected in predictions.values() if expected.verdict == Prediction.ACCEPTED)
 
 
 def dry_run_lines(dry: DryRun) -> Iterator[str]:
@@ -212,6 +243,8 @@ def dry_run_lines(dry: DryRun) -> Iterator[str]:
         new = standings[Standing.NEW]
         agencies = f", adds agencies to {standings[Standing.ADDS]}" if standings[Standing.ADDS] > 0 else ""
         yield f"  deploying adds: sends the {new} new{agencies}, and replaces nothing {dry.to} holds"
+        if dry.granularity == "message":
+            yield "  sends it as one message: sdmxlib expects more of it accepted so than one artefact at a time"
     if len(dry.refused) > 0:
         yield f"  sdmxlib expects FMR to refuse {len(dry.refused)} of what is sent:"
         for urn, reason in list(dry.refused.items())[:5]:

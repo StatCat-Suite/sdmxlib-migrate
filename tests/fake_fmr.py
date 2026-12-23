@@ -10,6 +10,10 @@
 - Resubmitting what it already holds answers with no `SubmissionResult`.
 - Under `APPEND` it refuses, with an `Error` and a 400, what it holds with
   other content, and any version of what it holds at a stable version.
+- A submission of several artefacts (`granularity="message"`) is judged
+  against what it held before it, so versions of one artefact sent together
+  do not refuse each other; any of it refused refuses the whole, with an
+  `Error` and a 400, and nothing of it is held.
 - A `REPLACE` of `SDMX:AGENCIES` adds the agencies sent to the ones it
   declares. `shipped` is a fake holding that scheme, as every FMR does.
 - It does not check that an artefact's agency is declared.
@@ -18,6 +22,7 @@
 """
 
 import re
+from collections.abc import Mapping, Sequence
 
 import httpx2
 import sdmxlib as sl
@@ -139,18 +144,6 @@ class FakeFmr:
                 return f"{_major(version) + 1}.0.0"
         return None
 
-    def _replaced(self, artefact: sl.MaintainableArtefact) -> str | None:
-        # The URN an append of `artefact` would replace: itself, held, or the highest stable version held of it.
-        agency, id = artefact.agency_id, artefact.id.upper()
-        if (agency, id, artefact.version) in self.held:
-            version = artefact.version
-        else:
-            versions = [v for (a, i, v) in self.held if (a, i) == (agency, id) and _STABLE.fullmatch(v) is not None]
-            if len(versions) == 0:
-                return None
-            version = max(versions, key=sl.version_key)
-        return str(artefact.urn).replace(f":{artefact.id}({artefact.version})", f":{id}({version})", 1)
-
     def _add_agencies(self, sent: sl.AgencyScheme) -> bytes:
         # FMR's own scheme with the agencies sent that it does not declare.
         message = sl.read(self.held[AGENCIES][1])
@@ -164,12 +157,29 @@ class FakeFmr:
         self.submissions += 1
         message = sl.read(body, strict=False)
         assert isinstance(message, sl.StructureMessage)
-        (artefact,) = message.all_artefacts()
+        artefacts = message.all_artefacts()
+        if len(artefacts) > 1:
+            return self._submit_whole(artefacts, action)
+        (artefact,) = artefacts
         urn = str(artefact.urn)
-        response = self._judge(artefact, body, action)
-        if b'status="Failure"' in response.content or not response.is_success:
+        response = self._judge(artefact, body, action, dict(self.held))
+        if _failed(response):
             self.refused.add(urn)
         return response
+
+    def _submit_whole(self, artefacts: Sequence[sl.MaintainableArtefact], action: str) -> httpx2.Response:
+        # One message: judged against what was held before it, and held only if none of it is refused.
+        before = dict(self.held)
+        results: list[str] = []
+        for artefact in artefacts:
+            body = sl.to_xml(sl.StructureMessage.containing(artefact), version="3.0", validate=False)
+            response = self._judge(artefact, body, action, before)
+            if _failed(response):
+                self.held = before
+                self.refused.update(str(a.urn) for a in artefacts)
+                return httpx2.Response(400, content=_ERROR.format(text=_text(response)).encode())
+            results.append(_results(response))
+        return httpx2.Response(200, content=_REGISTRY.format(results="".join(results)).encode())
 
     def _named(self, urn: str) -> str:
         # The URN FMR names for what it could not resolve.
@@ -179,7 +189,9 @@ class FakeFmr:
             return urn
         return urn.replace(f".{parsed.artefact_class}=", f".{item}=", 1) + ".X"
 
-    def _judge(self, artefact: sl.MaintainableArtefact, body: bytes, action: str) -> httpx2.Response:
+    def _judge(
+        self, artefact: sl.MaintainableArtefact, body: bytes, action: str, before: Mapping[Key, object]
+    ) -> httpx2.Response:
         urn = str(artefact.urn)
         missing = next((other for other in sorted(self.refused) if other.encode() in body), None)
         if missing is not None:
@@ -196,7 +208,7 @@ class FakeFmr:
         key = (artefact.agency_id, artefact.id.upper(), artefact.version)
         if self.held.get(key) == (artefact.id, body):
             return httpx2.Response(200, content=registry_response(urn, None))
-        if action == "APPEND" and (replaced := self._replaced(artefact)) is not None:
+        if action == "APPEND" and (replaced := _replaced(artefact, before)) is not None:
             text = (
                 "Can not process submission with action APPEND as it is attempting to REPLACE the structure "
                 f"'{replaced}'.  Change action to REPLACE for submission to succeed."
@@ -208,6 +220,37 @@ class FakeFmr:
         # FMR's result names the URN it holds: the id upper-cased.
         held = urn.replace(f":{artefact.id}(", f":{artefact.id.upper()}(", 1)
         return httpx2.Response(200, content=registry_response(held, "Success"))
+
+
+def _replaced(artefact: sl.MaintainableArtefact, before: Mapping[Key, object]) -> str | None:
+    # The URN an append of `artefact` would replace: itself, held, or the highest stable version held of it.
+    agency, id = artefact.agency_id, artefact.id.upper()
+    if (agency, id, artefact.version) in before:
+        version = artefact.version
+    else:
+        versions = [v for (a, i, v) in before if (a, i) == (agency, id) and _STABLE.fullmatch(v) is not None]
+        if len(versions) == 0:
+            return None
+        version = max(versions, key=sl.version_key)
+    return str(artefact.urn).replace(f":{artefact.id}({artefact.version})", f":{id}({version})", 1)
+
+
+def _failed(response: httpx2.Response) -> bool:
+    return b'status="Failure"' in response.content or not response.is_success
+
+
+def _text(response: httpx2.Response) -> str:
+    # The text of FMR's message in a reply.
+    content = response.content
+    found = re.search(rb"<com:Text>(.*?)</com:Text>", content)
+    return "" if found is None else content[found.start(1) : found.end(1)].decode()
+
+
+def _results(response: httpx2.Response) -> str:
+    # The `SubmissionResult`s of a reply, to gather into one.
+    content = response.content
+    found = re.finditer(rb"<reg:SubmissionResult>.*?</reg:SubmissionResult>", content)
+    return "".join(content[m.start() : m.end()].decode() for m in found)
 
 
 def shipped() -> FakeFmr:

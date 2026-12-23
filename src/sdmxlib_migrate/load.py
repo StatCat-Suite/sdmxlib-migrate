@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 import httpx2
 import msgspec
@@ -142,6 +143,10 @@ def _read_back(registry: sl.SupportsGet, urn: str) -> tuple[sl.MaintainableArtef
     return (found, "") if isinstance(found, sl.MaintainableArtefact) else (None, "")
 
 
+type Granularity = Literal["artefact", "message"]
+"""How a load is sent (`FmrRegistry.submit(granularity=)`): one POST per artefact, or all in one message."""
+
+
 @frozen
 class Adding:
     """A load that only adds: what is sent, and what the FMR held before it (`deploy.dry_run`)."""
@@ -150,6 +155,9 @@ class Adding:
     """The URNs to send, of what the migration holds: what the FMR does not hold."""
     held: tuple[sl.MaintainableArtefact, ...]
     """The artefacts the FMR holds, as it serves them: what the predictions depend on."""
+    granularity: Granularity = "artefact"
+    """How it is sent: under append, FMR 12.5.0 refuses a second stable version of an artefact sent after the
+    first, and accepts both in one message (sdmxlib#673, #677)."""
 
 
 def _loaded(
@@ -218,9 +226,14 @@ def load(
         )
         raise FmrError(msg)
     only = None if adding is None else adding.only
+    granularity: Granularity = "artefact" if adding is None else adding.granularity
     action = fmr.write.action
-    predictions = migration.applied.expected_for(action=action, held=() if adding is None else adding.held, only=only)
-    submitted = fmr.registry.submit(migration.message, target=migration.target, action=action, only=only)
+    predictions = migration.applied.expected_for(
+        action=action, held=() if adding is None else adding.held, only=only, granularity=granularity
+    )
+    submitted = fmr.registry.submit(
+        migration.message, target=migration.target, action=action, only=only, granularity=granularity
+    )
     results = {result.urn: result for result in submitted.results}
     sent = {str(artefact.urn): artefact for artefact in migration.message.all_artefacts()}
     loaded = tuple(
