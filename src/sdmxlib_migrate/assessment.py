@@ -66,7 +66,7 @@ def _plain_label(_instance: object, attribute: Attribute[str], value: str) -> No
 class Rule:
     """One thing the assessment checks, and what drives it.
 
-    A rule's findings can be of more than one kind: sdmxlib's `fmr.next-major`
+    A rule's findings can be of more than one kind: sdmxlib's `fmr.version-increment`
     asks a question, or blocks when no answer would do.
     """
 

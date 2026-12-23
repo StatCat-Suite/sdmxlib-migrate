@@ -148,11 +148,12 @@ type Granularity = Literal["artefact", "message"]
 
 
 @frozen
-class Adding:
-    """A load that only adds: what is sent, and what the FMR held before it (`deploy.dry_run`)."""
+class Sending:
+    """A deploy's load (`deploy.dry_run`): what is sent, and what the FMR held before it."""
 
-    only: tuple[str, ...]
-    """The URNs to send, of what the migration holds: what the FMR does not hold."""
+    only: tuple[str, ...] | None
+    """The URNs to send, of what the migration holds: for an FMR only added to, what it does not hold; None
+    sends everything, replacing what it holds."""
     held: tuple[sl.MaintainableArtefact, ...]
     """The artefacts the FMR holds, as it serves them: what the predictions depend on."""
     granularity: Granularity = "artefact"
@@ -195,7 +196,7 @@ def _loaded(
 
 
 def load(
-    migration: Migration, fmr: Connection, *, sdmxlib: str, started: datetime, adding: Adding | None = None
+    migration: Migration, fmr: Connection, *, sdmxlib: str, started: datetime, sending: Sending | None = None
 ) -> LoadReport:
     """Send a migration to an FMR and read every artefact sent back.
 
@@ -209,27 +210,28 @@ def load(
         fmr: The FMR (`fmr.connect`), open.
         sdmxlib: sdmxlib's version, for the report.
         started: When the load began.
-        adding: What to send to an FMR that is only added to, and what it
-            holds; None sends everything.
+        sending: What to send, and what the FMR holds, which the
+            predictions depend on; None sends everything, predicted against
+            an FMR that holds nothing.
 
     Returns:
         The report.
 
     Raises:
-        FmrError: When the FMR is only added to (`Write.APPEND`) and *adding*
+        FmrError: When the FMR is only added to (`Write.APPEND`) and *sending*
             does not say what it does not hold.
     """
-    if fmr.write is Write.APPEND and adding is None:
+    if fmr.write is Write.APPEND and (sending is None or sending.only is None):
         msg = (
             "an FMR that is not on this machine is only added to, so a load into it names what it does not hold; "
             "deploy's dry run says what that is"
         )
         raise FmrError(msg)
-    only = None if adding is None else adding.only
-    granularity: Granularity = "artefact" if adding is None else adding.granularity
+    only = None if sending is None else sending.only
+    granularity: Granularity = "artefact" if sending is None else sending.granularity
     action = fmr.write.action
     predictions = migration.applied.expected_for(
-        action=action, held=() if adding is None else adding.held, only=only, granularity=granularity
+        action=action, held=() if sending is None else sending.held, only=only, granularity=granularity
     )
     submitted = fmr.registry.submit(
         migration.message, target=migration.target, action=action, only=only, granularity=granularity

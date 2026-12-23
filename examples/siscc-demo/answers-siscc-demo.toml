@@ -40,10 +40,10 @@ notes = "Its owner's other metadata structures are drafts; it is not in the sour
 choice = "omit"
 decided_by = "sdmxlib"
 
-# fmr.next-major, for 31 artefact(s): Change short of the next major version: the answer for every artefact below, unless a row answers it.
-# major (recommended); omit-earlier; keep
-[policies."siscc-demo:fmr.next-major:policy"]
-choice = "major"
+# fmr.version-increment, for 31 artefact(s): Version numbered below the step its change needs: the answer for every artefact below, unless a row answers it.
+# renumber (recommended); omit-earlier; keep
+[policies."siscc-demo:fmr.version-increment:policy"]
+choice = "renumber"
 decided_by = "sdmxlib"
 
 # fmr.id-case, for 35 artefact(s): Lower-case letters in an id: the answer for every artefact below, unless a row answers it.

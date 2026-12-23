@@ -101,7 +101,7 @@ def _deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeFmr, *arg
     for policy in (
         "version.non-final",
         "fmr.actual-constraint",
-        "fmr.next-major",
+        "fmr.version-increment",
         "fmr.id-case",
         "fmr.legacy-reference",
     ):
@@ -146,6 +146,20 @@ def test_deploy_to_local_typed_loads_and_reads_back(tmp_path: Path, monkeypatch:
     assert output.startswith("0\n"), output
     assert fake.submissions == 11
     assert len(list((tmp_path / "deploy").glob("*/fixture/local/load~fmr-12.5.0.json"))) == 1
+
+
+def test_deploy_to_local_expects_the_agencies_it_ships_with_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Replaced in, FMR keeps the agencies its SDMX:AGENCIES declares: those it ships with (IMF), and one a load
+    # before added (CA2), which only what it holds says (GH-5, sdmxlib#688).
+    fake = shipped("IMF", "CA2")
+    output = _deploy(tmp_path, monkeypatch, fake, "--to", "local", "--confirm", "local")
+    assert output.startswith("0\n"), output
+    assert {"SDMX", "METATECH", "IMF", "CA2", "STC", "CA1"} <= set(_agencies(fake))
+    (path,) = (tmp_path / "deploy").glob("*/fixture/local/load~fmr-12.5.0.json")
+    report = msgspec.json.Decoder(LoadReport).decode(path.read_bytes())
+    assert [a.urn for a in report.artefacts if len(a.unpredicted) > 0] == [], output
 
 
 def test_confirm_must_name_the_same_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

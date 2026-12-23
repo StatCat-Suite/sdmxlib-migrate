@@ -253,13 +253,16 @@ def _results(response: httpx2.Response) -> str:
     return "".join(content[m.start() : m.end()].decode() for m in found)
 
 
-def shipped() -> FakeFmr:
+def shipped(*others: str) -> FakeFmr:
     """A fake holding the `SDMX:AGENCIES` an FMR ships with, declaring its own agencies.
+
+    Args:
+        others: Agencies it declares besides SDMX and METATECH, as one loaded into before does.
 
     Returns:
         The fake.
     """
-    agencies = [sl.Agency(id=id, name={"en": id}) for id in ("SDMX", "METATECH")]
+    agencies = [sl.Agency(id=id, name={"en": id}) for id in ("SDMX", "METATECH", *others)]
     scheme = sl.AgencyScheme("AGENCIES", "SDMX", name={"en": "SDMX Agency Scheme"}, agencies=agencies)
     body = sl.to_xml(sl.StructureMessage.containing(scheme), version="3.0", validate=False)
     return FakeFmr(held={AGENCIES: ("AGENCIES", body)})

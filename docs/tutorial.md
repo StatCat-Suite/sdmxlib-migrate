@@ -99,7 +99,7 @@ artefact should be an exception.
 | `version.non-final` | 1,661 | Not final in 2.1: a draft, or final, in 3.0? |
 | `fmr.actual-constraint` | 256 | FMR refuses actual data constraints: leave them out? |
 | `fmr.id-case` | 35 | FMR upper-cases an id: rename it first? |
-| `fmr.next-major` | 31 | A version removes items: move it to the next major? |
+| `fmr.version-increment` | 31 | A version numbered below the step its change needs: renumber it? |
 | `version.semantic-non-final` | 27 | `1.0.0` marked not final: a draft? |
 | `fmr.empty-constraint` | 13 | A constraint that constrains nothing: leave it out? |
 | `fmr.unstable-reference` | 9 | A final artefact references a draft: which one moves? |
@@ -228,7 +228,7 @@ links.
 |---|---|---|
 | `CH1:CL_DECIMALS(1.0)` | `CH1:CL_DECIMALS(1.1.0)` | `version.semantic-clash`, bumped clear of `1.0.0` |
 | `LU1:CL_Transaction(1.0)` | `LU1:CL_TRANSACTION(1.0.0-draft)` | `fmr.id-case` and `version.non-final` |
-| `CA1:CL_UNIT_MEASURE(1.5)` | `CA1:CL_UNIT_MEASURE(2.0.0)` | `fmr.next-major`: it removes codes from 1.2 |
+| `CA1:CL_UNIT_MEASURE(1.5)` | `CA1:CL_UNIT_MEASURE(2.0.0)` | `fmr.version-increment`: it removes codes from 1.2 |
 | `OECD:CS_CRS1(1.0)` | `OECD:CS_CRS1(1.0.0-draft)` | `fmr.unstable-reference`: it references a draft |
 | `CH1:CL_UNIT_MULT(1.1)` | left out | The exception above; references name `1.1.0` |
 
