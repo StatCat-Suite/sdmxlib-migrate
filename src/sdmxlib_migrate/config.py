@@ -45,7 +45,7 @@ class Source(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=Tr
     token_env: EnvVar | None = None
     """Environment variable holding a bearer token, if the source needs one."""
     test_agencies: tuple[SourceId, ...] = ()
-    """Agencies whose artefacts are tests or training; whether they migrate is a policy."""
+    """Agencies to leave out, with what references them: tests, training, a tool's own (.Stat's `MA`)."""
     profile: Profile | None = None
     """The conventions of the software serving it; None for plain SDMX."""
 

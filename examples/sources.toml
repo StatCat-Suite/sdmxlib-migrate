@@ -15,7 +15,8 @@ id = "siscc-demo"
 url = "https://nsi-demo-stable.siscc.org/rest"
 profile = "dotstat"     # .Stat Suite's conventions beyond SDMX; leave out for a plain registry
 # token_env = "DEMO_TOKEN"   # an environment variable holding a bearer token, for a source that needs one
-# test_agencies = ["TEST"]   # agencies left out unless answered otherwise
+# test_agencies = ["TEST", "MA"]   # agencies to leave out, with what references them: tests, training,
+#                                  # a tool's own (.Stat's `MA`). None by default; see the README.
 
 # The local FMR that verify loads into, and deploy --to local rehearses on (`just fmr-up`).
 [fmr]

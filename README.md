@@ -243,6 +243,45 @@ names the environment variable that holds each one, and the values go in
 sdmxlib-migrate sources
 ```
 
+### Leaving an agency out
+
+Some of what a source holds is not meant to move: test and training
+agencies, and artefacts a tool keeps for itself. Most .Stat Suite spaces
+hold four codelists under an agency `MA` (`CL_UPDATE_STATUS`,
+`SDMX_H_PERIODS`, `SDMX_M_PERIODS`, `SDMX_Q_PERIODS`), which no agency
+scheme declares and nothing references. They look like the bookkeeping of
+.Stat's mapping tooling, not content an agency maintains, and since `MA` has
+no name, `apply` stops at `agency.unnamed` until one is invented for it.
+
+Nothing is left out by default. To leave an agency out, name it in the
+source's `test_agencies`:
+
+```toml
+[[sources]]
+id = "siscc-demo"
+url = "https://nsi-demo-stable.siscc.org/rest"
+profile = "dotstat"
+test_agencies = ["MA"]
+```
+
+`assess` then lists each artefact the agency maintains on the Automatic
+sheet, as `agency.omitted` ("maintained by MA, which the caller leaves
+out"), and `apply` leaves them out and keeps them, as pulled, under
+`archive/`. The agency needs no name in `agencies.toml`.
+
+Two things to check before relying on it:
+
+- **What references them goes too.** An artefact that references one left
+  out is left out as well, and so on, so the result never names something
+  it does not hold. Each is its own `agency.omitted` row, saying what it
+  references. Read those rows: for `MA` there should be none beyond the
+  four codelists. A data structure among them means the space uses what
+  you took for bookkeeping, and the agency should stay.
+- **A sub-agency is named in full.** `"CA1.TEST"` leaves out that agency;
+  naming `CA1` does not leave out its sub-agencies.
+
+To bring an agency back, take it off the list and assess again.
+
 ## The local FMR
 
 ```bash

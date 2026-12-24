@@ -137,6 +137,14 @@ demo does not publish most of theirs. Each one is a row,
 That is enough to practise with. In a real migration each name comes from
 the agency's owner.
 
+!!! tip "An agency nobody owns"
+    One of them, `MA`, maintains four codelists that .Stat's tooling keeps
+    for itself. Rather than invent a name for it, a source can leave it
+    out: `test_agencies = ["MA"]` in the sources file. The
+    [README](https://github.com/StatCat-Suite/sdmxlib-migrate#leaving-an-agency-out)
+    says what that does and what to check. The tutorial keeps `MA`, so its
+    numbers include those four.
+
 ## 3. Answer
 
 There are two ways to answer, and they are interchangeable:
