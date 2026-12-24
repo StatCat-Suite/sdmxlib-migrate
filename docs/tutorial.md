@@ -15,7 +15,7 @@ Everything it needs is in the repository, under
 | `answers-siscc-demo.toml` | An answer to every policy the assessment asks |
 
 The numbers below are from the demo as pulled on 2026-12-18, with sdmxlib
-0.103.0. The demo space changes, so yours will differ a little.
+0.105.0. The demo space changes, so yours will differ a little.
 
 ## Before you start
 
@@ -70,8 +70,8 @@ uv run sdmxlib-migrate assess
 ```
 
 ```
-siscc-demo: 3094 artefacts; 2051 decision, 4221 automatic, 84 other
-  data/assess/siscc-demo@20261218T215234Z~sdmxlib-0.103.0~fmr-12.5.0/decisions-siscc-demo.xlsx
+siscc-demo: 3094 artefacts; 2060 decision, 4221 automatic, 84 other
+  data/assess/siscc-demo@20261218T215234Z~sdmxlib-0.105.0~fmr-12.5.0/decisions-siscc-demo.xlsx
 ```
 
 `assess` asks sdmxlib to plan the migration and writes the plan as a
@@ -82,15 +82,15 @@ The workbook has a sheet for each kind of finding:
 
 | Sheet | Rows | What it holds |
 |---|---|---|
-| Policies | 11 | One question per rule, answered once for every artefact the rule finds |
-| Decisions | 2,040 | The same questions, one row per artefact, each following its policy |
+| Policies | 13 | One question per rule, answered once for every artefact the rule finds |
+| Decisions | 2,047 | The same questions, one row per artefact, each following its policy |
 | Automatic | 4,221 | Changes that need no answer, with the value before and after |
 | Other | 84 | What blocks, and what is only worth knowing |
-| Rules | 24 | Each rule: what it is and what drives it |
+| Rules | 26 | Each rule: what it is and what drives it |
 
-### What "2,051 decisions" means
+### What "2,060 decisions" means
 
-It means 11 answers. Every one of the 2,040 rows on the Decisions sheet sits
+It means 13 answers. Every one of the 2,047 rows on the Decisions sheet sits
 under a policy and follows it. A row is answered on its own only when one
 artefact should be an exception.
 
@@ -99,18 +99,21 @@ artefact should be an exception.
 | `version.non-final` | 1,661 | Not final in 2.1: a draft, or final, in 3.0? |
 | `fmr.actual-constraint` | 256 | FMR refuses actual data constraints: leave them out? |
 | `fmr.id-case` | 35 | FMR upper-cases an id: rename it first? |
-| `fmr.version-increment` | 31 | A version numbered below the step its change needs: renumber it? |
+| `fmr.version-increment` | 32 | A version numbered below the step its change needs: renumber it? |
 | `version.semantic-non-final` | 27 | `1.0.0` marked not final: a draft? |
 | `fmr.empty-constraint` | 13 | A constraint that constrains nothing: leave it out? |
 | `fmr.unstable-reference` | 9 | A final artefact references a draft: which one moves? |
 | `version.semantic-clash` | 5 | Held at `1.0` and at `1.0.0`: what does `1.0` become? |
+| `fmr.constraint-code` | 5 | A constraint names a code its codelist lacks: take the value out? |
 | `fmr.partial-codelist` | 1 | A partial codelist: strip the flag, or leave it out? |
 | `version.external` | 1 | Referenced and not in the source: which version to name? |
 | `fmr.repeated-concept` | 1 | A metadata structure FMR refuses: leave it out? |
+| `fmr.time-period-id` | 1 | An attribute with the id `TIME_PERIOD`, which FMR reserves: leave the data structure out? |
 
-sdmxlib recommends an answer for eight of them. The other three
-(`version.semantic-clash`, `version.external`, `fmr.repeated-concept`) have
-no safe default and wait for a person.
+sdmxlib recommends an answer for eight of them. The other five
+(`version.semantic-clash`, `version.external`, `fmr.constraint-code`,
+`fmr.time-period-id`, `fmr.repeated-concept`) have no one safe default and
+wait for a person.
 
 One policy carries most of the migration. `version.non-final` covers four
 artefacts in five, and decides whether they arrive as `1.0.0-draft` or
@@ -160,11 +163,14 @@ decides for itself, each with its reason in `notes`:
 | Policy | Choice | Why |
 |---|---|---|
 | `fmr.partial-codelist` | `strip`, not the recommended `omit` | A data structure references the codelist. Left out, that reference dangles and FMR refuses the data structure. |
-| `version.semantic-clash` | `bump` | Keeps both contents: `1.0` moves to the next free minor version. |
+| `version.semantic-clash` | `bump` | Keeps both contents: `1.0` moves to the next free minor version, or the next major where FMR would refuse the minor. |
 | `version.external` | `draft` | Its owner's other metadata structures are drafts. |
 | `fmr.repeated-concept` | `omit` | FMR refuses it as it is; fixing it is its owner's. |
+| `fmr.time-period-id` | `omit` | The same. |
+| `fmr.constraint-code` | `strip` | Keeps each constraint, without the values FMR cannot resolve. |
 
-And one exception, a row answered apart from its policy:
+And three exceptions, rows answered apart from their policy. One is a
+choice:
 
 ```toml
 [questions."siscc-demo:version.semantic-clash@urn:sdmx:org.sdmx.infomodel.codelist.Codelist=CH1:CL_UNIT_MULT(1.1)"]
@@ -172,6 +178,11 @@ choice = "keep-semantic"
 decided_by = "practice run"
 notes = "1.1 and 1.1.0 are equal, so one is enough."
 ```
+
+The other two are constraints `strip` cannot keep, `BE2:CR_A_DF_CAPSTOCK2010`
+and `OECD:CR_A_DF_REGION`: every value they allow on one component is a code
+its codelist lacks, so nothing would be left. A row is not offered an option
+that cannot work for it, and these two are answered `omit`.
 
 Answers belong to a run. To use the example's answers with your own pull,
 assess again and carry them over:
@@ -181,7 +192,7 @@ uv run sdmxlib-migrate assess --from examples/siscc-demo
 ```
 
 ```
-siscc-demo: 3094 artefacts; 2051 decision, 4221 automatic, 84 other; answers carried from examples/siscc-demo/answers-siscc-demo.toml
+siscc-demo: 3094 artefacts; 2060 decision, 4221 automatic, 84 other; answers carried from examples/siscc-demo/answers-siscc-demo.toml
 ```
 
 The workbook in the run's directory is now answered. This is also how
@@ -194,18 +205,19 @@ answers survive a new pull or a new sdmxlib: `assess --from <previous run>`.
 ## 4. Apply
 
 ```bash
-RUN="data/assess/siscc-demo@20261218T215234Z~sdmxlib-0.103.0~fmr-12.5.0"
+RUN="data/assess/siscc-demo@20261218T215234Z~sdmxlib-0.105.0~fmr-12.5.0"
 uv run sdmxlib-migrate apply "$RUN/decisions-siscc-demo.xlsx"
 ```
 
 ```
-siscc-demo for fmr-12.5.0: 2830 migrated, 264 left out
+siscc-demo for fmr-12.5.0: 2827 migrated, 267 left out
   added by sdmxlib: 10
   left out by fmr.actual-constraint: 256
   left out by fmr.empty-constraint: 6
+  left out by fmr.time-period-id: 3
   left out by version.semantic-clash: 1
   left out by fmr.repeated-concept: 1
-  identity: 117 kept, 2713 changed (32 id, 2713 version)
+  identity: 116 kept, 2711 changed (32 id, 2711 version)
 ```
 
 `apply` rebuilds the plan with the answers and writes, under
@@ -229,13 +241,15 @@ links.
 | `CH1:CL_DECIMALS(1.0)` | `CH1:CL_DECIMALS(1.1.0)` | `version.semantic-clash`, bumped clear of `1.0.0` |
 | `LU1:CL_Transaction(1.0)` | `LU1:CL_TRANSACTION(1.0.0-draft)` | `fmr.id-case` and `version.non-final` |
 | `CA1:CL_UNIT_MEASURE(1.5)` | `CA1:CL_UNIT_MEASURE(2.0.0)` | `fmr.version-increment`: it removes codes from 1.2 |
+| `AU1:CS_ATTRIBUTE(1.0.3)` | `AU1:CS_ATTRIBUTE(1.1.0)` | `fmr.version-increment`: it adds a concept to 1.0.0 |
 | `OECD:CS_CRS1(1.0)` | `OECD:CS_CRS1(1.0.0-draft)` | `fmr.unstable-reference`: it references a draft |
 | `CH1:CL_UNIT_MULT(1.1)` | left out | The exception above; references name `1.1.0` |
+| `CH1:DSI_LIK(1.0.0)` | left out | `fmr.time-period-id`: it references `CH1:DSD_LIK_2020(1.0)`, which that answer left out |
 
 References follow: an artefact that referenced `LU1:CL_Transaction(1.0)`
 now references `LU1:CL_TRANSACTION(1.0.0-draft)`.
 
-Of the versions, 1,423 two-part versions became drafts and 1,286 became
+Of the versions, 1,422 two-part versions became drafts and 1,286 became
 final, which is `version.non-final` at work. The ten artefacts sdmxlib added
 are agency schemes: FMR looks an agency up in its parent's scheme.
 
@@ -249,65 +263,63 @@ just deploy "$RUN/decisions-siscc-demo.xlsx"
 which only reads:
 
 ```
-siscc-demo to local (FMR 12.5.0 at http://127.0.0.1:8180), dry run: 663 new, 2172 identical, 5 changed
-  changed SDMX:AGENCIES(1.0): AgencyScheme.name (languages): ['ar', 'en', 'fr'] → ['en']
-  …
-  deploying replaces: sends all 2840, as local is on this machine
+siscc-demo to local (FMR 12.5.0 at http://127.0.0.1:8180), dry run: 2836 new, 1 adds agencies
+  adds agencies to SDMX:AGENCIES(1.0): FAO, UNSD, UNICEF, EC_ECFIN, TN1, AU1, BE2, …
+  deploying replaces: sends all 2837, as local is on this machine
   data/deploy/<run>/siscc-demo/local/dry-run.json
-Type local to send 2840 artefacts to http://127.0.0.1:8180; anything else stops:
+Type local to send 2837 artefacts to http://127.0.0.1:8180; anything else stops:
 ```
 
 Each artefact is looked up in the FMR and found **new**, **identical**,
 **changed** or **unread**, and a changed one is listed with the first thing
-that differs. This dry run is against an FMR that held an earlier load;
-into an empty one nearly everything is new.
+that differs. This dry run is against an empty FMR, so everything is new
+but `SDMX:AGENCIES`: every FMR ships with that scheme, and the load adds the
+demo's agencies to it. Against an FMR that holds an earlier load, most would
+be identical.
 
 Type the FMR's name and the load begins: one artefact at a time, then each
 one read back and compared with what was sent. For the demo that takes
 about half an hour.
 
 ```
-siscc-demo into FMR 12.5.0: 2840 artefacts; 648 accepted, 2172 unchanged, 20 refused
-  held 2820; identical to what was sent 2549
-  sdmxlib's predictions: 2834 of 2840 right
-    of which refused only because what they reference was refused: 14
-    predicted accepted, got refused: AU1:CS_ATTRIBUTE(1.0.3) Version is lower then the expected version of 1.1.0
-    …
+siscc-demo into FMR 12.5.0: 2837 artefacts; 2837 accepted
+  held 2837; identical to what was sent 2561
+  sdmxlib's predictions: 2837 of 2837 right
+  FMR changed what no rule predicted, on 0 paths:
   data/deploy/<run>/siscc-demo/local/load~fmr-12.5.0.json
 ```
-
-That report is from an FMR that already held most of the demo, so most of
-it reads `unchanged`; into an empty one they are `accepted`.
 
 ### Reading the report
 
 - **accepted, unchanged, refused** are FMR's verdicts. The tool does not
   trust a 200: it compares the URNs FMR's report accepted with what was
-  sent.
+  sent. An artefact FMR already holds as sent is **unchanged**.
 - **identical to what was sent** counts what reads back with no difference
   at all. The rest differ as sdmxlib predicted FMR would change them, such
-  as a text format FMR writes its own way.
+  as a text format FMR writes its own way, or the agencies FMR keeps in
+  `SDMX:AGENCIES`.
 - **predictions** is the check on sdmxlib itself. A refusal it did not
   predict, or a difference no rule covers, is a gap in sdmxlib's knowledge
   of FMR, and an issue for
   [sdmxlib](https://github.com/StatCat-Suite/sdmxlib/issues).
 
-The demo's six unpredicted refusals show what a load teaches that a plan
-did not:
+FMR accepted everything the demo's answers send, as sdmxlib predicted. That
+is the plan doing its work: each of the 267 artefacts left out, and each
+version renumbered, is something FMR would have refused, found and
+answered before the load and not by it.
 
-| Refused | FMR's reason |
-|---|---|
-| `AU1:CS_ATTRIBUTE(1.0.3)` | A patch version that adds a concept; FMR wants `1.1.0` |
-| `EC_ECFIN:CS_NA(1.12.0)` | A minor version that changes representations; FMR wants `2.0.0` |
-| `CH1:CL_FREQ(2.2.0)` | The `bump` answer put older content after `2.1.0`, which reads as codes removed |
-| `CH1:DSD_LIK_2020(1.0.0-draft)` | An attribute with the id `TIME_PERIOD`, which FMR reserves |
-| `NL1:CR_DF_RKRF_CBS_AGE`, `NL1:CR_DF_RKRF_CBS_EDU` | A constraint naming a code its codelist does not hold |
+It is not what a first load of your own source will always show. When FMR
+refuses something the plan predicted accepted, the report names it with
+FMR's reason:
 
-The third is a consequence of an answer: `bump` suited four of the five
-clashing codelists and not `CH1:CL_FREQ`. The way on is back at step 3:
-answer that one row differently (`keep-semantic`, or `omit`), then apply
-and deploy again. That loop, answer, apply, rehearse, is the work of a
-migration.
+```
+    predicted accepted, got refused: CA1:MSD_STC_FOOTNOTES(1.1.0) Version is lower then the expected version of 2.0.0
+```
+
+That line is from this demo on sdmxlib 0.104.1, which did not yet know FMR
+wants the next major for that change. The way on is back at step 3: answer
+differently for that artefact, then apply and deploy again, and report the
+gap. That loop, answer, apply, rehearse, is the work of a migration.
 
 ## Deploying to a shared FMR
 
@@ -328,14 +340,15 @@ uv run sdmxlib-migrate deploy "$RUN/decisions-siscc-demo.xlsx" --to staging
 The password is read from the environment variable `credential_env` names.
 
 To any FMR that is not on this machine, `deploy` only **adds**: what the
-FMR does not hold, and agencies to an agency scheme it holds. What it holds
-with other content is reported as changed and left for a person.
+FMR does not hold, and agencies to an agency scheme it holds. If it holds
+any of the migration with other content, the deploy stops after the dry
+run, naming each, and sends nothing: which is right is a person's call.
 
 Adding has one rule to plan around. Once FMR holds an artefact at a stable
 version (`1.0.0` and up), it refuses every other version of it under
 append. A catalogue with several stable versions of one artefact cannot be
-added one version at a time: of the demo's 2,840 artefacts, some 660 are
-such a version or reference one. The dry run lists them before anything is
+added one version at a time: of the demo's artefacts, some 660 are such a
+version or reference one. The dry run lists them before anything is
 sent.
 
 ## Where to go from here

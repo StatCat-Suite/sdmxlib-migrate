@@ -2,7 +2,7 @@
 # and `assess --from` its directory. An entry commented out is unanswered: uncomment it
 # and give its choice. `choice = ""` is also unanswered.
 format = "1"
-run = "siscc-demo@20261218T215234Z~sdmxlib-0.103.0~fmr-12.5.0"
+run = "siscc-demo@20261218T215234Z~sdmxlib-0.105.0~fmr-12.5.0"
 source = "siscc-demo"
 # The automatic changes not to apply, by key.
 held_back = [
@@ -40,11 +40,18 @@ notes = "Its owner's other metadata structures are drafts; it is not in the sour
 choice = "omit"
 decided_by = "sdmxlib"
 
-# fmr.version-increment, for 31 artefact(s): Version numbered below the step its change needs: the answer for every artefact below, unless a row answers it.
+# fmr.version-increment, for 32 artefact(s): Version numbered below the step its change needs: the answer for every artefact below, unless a row answers it.
 # renumber (recommended); omit-earlier; keep
 [policies."siscc-demo:fmr.version-increment:policy"]
 choice = "renumber"
 decided_by = "sdmxlib"
+
+# fmr.constraint-code, for 5 artefact(s): Constraint value its codelist lacks: the answer for every artefact below, unless a row answers it.
+# omit; keep; strip
+[policies."siscc-demo:fmr.constraint-code:policy"]
+choice = "strip"
+decided_by = "practice run"
+notes = "Keeps each constraint, without the values FMR cannot resolve. Two cannot be stripped and are answered on their own rows."
 
 # fmr.id-case, for 35 artefact(s): Lower-case letters in an id: the answer for every artefact below, unless a row answers it.
 # rename (recommended); accept
@@ -58,6 +65,13 @@ decided_by = "sdmxlib"
 choice = "strip"
 decided_by = "practice run"
 notes = "Not the recommendation: a data structure references this codelist, so keep it, without the partial flag."
+
+# fmr.time-period-id, for 1 artefact(s): TIME_PERIOD as the id of an attribute or a coded dimension: the answer for every artefact below, unless a row answers it.
+# omit; keep
+[policies."siscc-demo:fmr.time-period-id:policy"]
+choice = "omit"
+decided_by = "practice run"
+notes = "FMR refuses it as it is; fixing it is its owner's."
 
 # fmr.empty-constraint, for 13 artefact(s): Empty constraint: the answer for every artefact below, unless a row answers it.
 # omit (recommended); keep
@@ -120,6 +134,22 @@ notes = "1.1 and 1.1.0 are equal, so one is enough."
 [questions."siscc-demo:version.external@urn:sdmx:org.sdmx.infomodel.metadatastructure.MetadataStructure=STATSNZ:MSD_CEN18_EDU_001(1.0)"]
 choice = "follow-policy"
 decided_by = "practice run"
+
+# fmr.constraint-code: urn:sdmx:org.sdmx.infomodel.registry.DataConstraint=BE2:CR_A_DF_CAPSTOCK2010(1.0)
+# BE2:CR_A_DF_CAPSTOCK2010(1.0) names codes the codelist of the component lacks (CATEGORY: _Z; SECTOR: S14_15), and FMR refuses a constraint it cannot resolve a code of. They cannot be taken out, since every value it allows on CATEGORY is one.
+# omit; keep; follow-policy: as its policy is answered
+[questions."siscc-demo:fmr.constraint-code@urn:sdmx:org.sdmx.infomodel.registry.DataConstraint=BE2:CR_A_DF_CAPSTOCK2010(1.0)"]
+choice = "omit"
+decided_by = "practice run"
+notes = "It cannot be stripped: every value it allows on one component is a code the codelist lacks."
+
+# fmr.constraint-code: urn:sdmx:org.sdmx.infomodel.registry.DataConstraint=OECD:CR_A_DF_REGION(1.0)
+# OECD:CR_A_DF_REGION(1.0) names codes the codelist of the component lacks (MEASURE: M1), and FMR refuses a constraint it cannot resolve a code of. They cannot be taken out, since every value it allows on MEASURE is one.
+# omit; keep; follow-policy: as its policy is answered
+[questions."siscc-demo:fmr.constraint-code@urn:sdmx:org.sdmx.infomodel.registry.DataConstraint=OECD:CR_A_DF_REGION(1.0)"]
+choice = "omit"
+decided_by = "practice run"
+notes = "It cannot be stripped: every value it allows on one component is a code the codelist lacks."
 
 # fmr.repeated-concept: urn:sdmx:org.sdmx.infomodel.metadatastructure.MetadataStructure=LU1:MSD_TEST(1.0)
 # LU1:MSD_TEST(1.0): FMR refuses a metadata structure with two top-level metadata attributes whose concepts have one id ('Multiple references to the same concept id') (CONTACT: CONTACT and CONTACT1 and CONTACT2). What should happen to it?
