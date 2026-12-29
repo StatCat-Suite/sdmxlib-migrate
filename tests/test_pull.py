@@ -8,9 +8,12 @@ import pytest
 from sdmxlib.api.resources import RESOURCES_21
 
 from sdmxlib_migrate.config import SdmxApi
+from sdmxlib_migrate.fmr import connect
+from sdmxlib_migrate.holdings import read_holdings
 from sdmxlib_migrate.profiles import DOTSTAT, PLAIN
-from sdmxlib_migrate.pull import PULL, Outcome, PullError, latest_pull, load_pull, pull
-from tests.fixture import FIXTURES, SOURCE, nsi, pull_fixture
+from sdmxlib_migrate.pull import PULL, Outcome, PullError, latest_pull, load_pull, pull, pull_registry
+from tests.fake_fmr import FMR, shipped
+from tests.fixture import CL_A_2, FIXTURES, SOURCE, STARTED, nsi, pull_fixture
 
 pytestmark = pytest.mark.unit
 
@@ -136,3 +139,32 @@ def test_an_unreachable_source_is_a_pull_error(tmp_path: Path) -> None:
 
     with pytest.raises(PullError, match="fixture"):
         _ = pull(SOURCE, tmp_path, transport=httpx2.MockTransport(refuse))
+
+
+def _pull_registry(root: Path, monkeypatch: pytest.MonkeyPatch, failing: frozenset[str] = frozenset()) -> Path:
+    # A pull of a fake FMR holding SDMX:AGENCIES and STC:CL_A(2.0.0), as `shared`.
+    monkeypatch.setenv("FMR_PASSWORD", "password")
+    fake = shipped()
+    fake.hold(CL_A_2)
+    fake.failing = failing
+    with connect(FMR, version="12.5.0", transport=fake.transport()) as connection:
+        return pull_registry("shared", FMR.url, connection.registry, root, now=lambda: STARTED).directory
+
+
+def test_a_registry_is_pulled_whole_as_sdmx_ml_3_0_beside_the_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = _pull_registry(tmp_path, monkeypatch)
+    # No source id holds a ".", so a registry's pulls are never a source's.
+    assert directory == tmp_path / "registry.shared" / "20261125T120000Z"
+    pulled = load_pull(directory)
+    assert (pulled.manifest.source, pulled.manifest.api) == ("shared", SdmxApi.V3_0)
+    assert {d.resource for d in pulled.downloads if d.status == "written"} == {"agencyscheme", "codelist"}
+    held = read_holdings(pulled).artefacts
+    assert sorted(str(a.urn).split("=", 1)[1] for a in held) == ["SDMX:AGENCIES(1.0)", "STC:CL_A(2.0.0)"]
+
+
+def test_a_registry_that_refuses_a_resource_is_not_pulled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # What it holds is then not known whole, and a plan against part of it would ask too little.
+    with pytest.raises(PullError, match="shared: what it holds could not be read whole; it refused dataflow"):
+        _ = _pull_registry(tmp_path, monkeypatch, failing=frozenset({"dataflow"}))

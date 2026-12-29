@@ -5,12 +5,13 @@ import msgspec
 import pytest
 
 from sdmxlib_migrate.answers import open_questions
-from sdmxlib_migrate.assess import Subject, assess, run_id, summarise
+from sdmxlib_migrate.assess import RunIdError, RunKey, Subject, assess, parse_run_id, run_id, summarise
 from sdmxlib_migrate.assessment import Assessment, Status
 from sdmxlib_migrate.config import FmrTarget, SdmxTarget
 from sdmxlib_migrate.holdings import Holdings, read_holdings
 from sdmxlib_migrate.workbook import read_answers, write_workbooks
-from tests.fixture import NAMES, SOURCE, pull_fixture
+from tests.fake_fmr import pulled, shipped
+from tests.fixture import CL_A_2, NAMES, SOURCE, pull_fixture
 from tests.support import fill
 
 pytestmark = pytest.mark.unit
@@ -153,4 +154,68 @@ def test_an_sdmx_target_has_no_registry_rules(holdings: Holdings) -> None:
 def test_one_run_has_one_target(holdings: Holdings) -> None:
     subjects = [Subject(SOURCE, holdings, NAMES), Subject(SOURCE, holdings, NAMES, SdmxTarget())]
     with pytest.raises(ValueError, match="one target"):
+        _ = assess(subjects, sdmxlib="0.93.0", now=lambda: NOW)
+
+
+HELD = "fixture@20261125T120000Z~sdmxlib-0.93.0~fmr-12.5.0~against-shared@20261125T123000Z"
+
+
+@pytest.fixture
+def against(holdings: Holdings, tmp_path: Path) -> Assessment:
+    # The fixture, assessed against a registry holding STC:CL_A at 2.0.0, which the fixture has at 1.0.
+    fake = shipped()
+    fake.hold(CL_A_2)
+    subject = Subject(SOURCE, holdings, NAMES, against=pulled(fake, tmp_path / "pulls"))
+    return assess([subject], sdmxlib="0.93.0", now=lambda: NOW)
+
+
+def test_a_run_assessed_against_a_registry_names_its_pull(against: Assessment) -> None:
+    assert against.run.id == HELD
+
+
+def test_a_run_id_parses_to_what_it_names(assessed: Assessment) -> None:
+    pulls = (("fixture", "20261125T120000Z"),)
+    assert parse_run_id(assessed.run.id) == RunKey(pulls, "0.93.0", "fmr-12.5.0")
+    assert parse_run_id(HELD) == RunKey(pulls, "0.93.0", "fmr-12.5.0", ("shared", "20261125T123000Z"))
+    two = "a@1+b@2~sdmxlib-0.93.0~sdmx-3.0"
+    assert parse_run_id(two) == RunKey((("a", "1"), ("b", "2")), "0.93.0", "sdmx-3.0")
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "fixture",
+        "fixture@1~sdmxlib-0.93.0",
+        "fixture~sdmxlib-0.93.0~fmr-12.5.0",
+        "fixture@1~sdmxlib-0.93.0~fmr-12.5.0~shared@2",
+        "fixture@1~sdmxlib-0.93.0~fmr-12.5.0~against-shared",
+        "fixture@1~sdmxlib-0.93.0~fmr-12.5.0~against-@2",
+    ],
+)
+def test_a_run_id_that_is_not_one_is_refused(run: str) -> None:
+    with pytest.raises(RunIdError, match="is not a run id"):
+        _ = parse_run_id(run)
+
+
+def test_against_a_registry_the_plan_asks_about_a_version_it_does_not_hold_of_what_it_holds(
+    assessed: Assessment, against: Assessment
+) -> None:
+    assert keys(assessed, "fmr.held-version") == []
+    assert keys(against, "fmr.held-version") == [
+        "fixture:fmr.held-version:policy",
+        f"fixture:fmr.held-version@{CL}=STC:CL_A(1.0)",
+    ]
+    (question,) = (q for q in against.questions if q.rule == "fmr.held-version")
+    assert [option.id for option in question.options] == ["replace", "omit"]
+    # Whether another source's version belongs beside this one is a person's call.
+    assert question.recommended is None
+    # Every other finding is the plan's without the registry.
+    rest = [f for f in (*against.questions, *against.changes, *against.others) if f.rule != "fmr.held-version"]
+    assert [f.key for f in rest] == [f.key for f in (*assessed.questions, *assessed.changes, *assessed.others)]
+
+
+def test_one_run_is_assessed_against_one_registry_pull(holdings: Holdings, tmp_path: Path) -> None:
+    held = pulled(shipped(), tmp_path / "pulls")
+    subjects = [Subject(SOURCE, holdings, NAMES, against=held), Subject(SOURCE, holdings, NAMES)]
+    with pytest.raises(ValueError, match="one run is assessed against one registry pull"):
         _ = assess(subjects, sdmxlib="0.93.0", now=lambda: NOW)

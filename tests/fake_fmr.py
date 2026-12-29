@@ -19,16 +19,23 @@
 - It does not check that an artefact's agency is declared.
 - It serves what it holds through SDMX REST 2.0, an id with lower-case
   letters upper-cased, except an id in `unreadable`, which it answers 422.
+  A query for every artefact of a resource (`structure/codelist/*/*/*`)
+  answers them in one message, or 404 when it holds none.
 """
 
 import re
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx2
 import sdmxlib as sl
 from attrs import define, field
 
+from sdmxlib_migrate.assess import Against
 from sdmxlib_migrate.config import Fmr
+from sdmxlib_migrate.holdings import read_holdings
+from sdmxlib_migrate.pull import pull_registry
 
 FMR = Fmr(url="http://127.0.0.1:8180")
 _REGISTRY = (
@@ -91,6 +98,19 @@ class FakeFmr:
     submissions: int = 0
     items: bool = False
     unreadable: frozenset[str] = frozenset()
+    actions: dict[str, str] = field(factory=dict)
+    """The action each artefact was last submitted under, by its URN as sent."""
+    failing: frozenset[str] = frozenset()
+    """Resources whose query for every artefact it answers with a 500."""
+
+    def hold(self, artefact: sl.MaintainableArtefact) -> None:
+        """Hold an artefact, as one loaded before.
+
+        Args:
+            artefact: What it holds.
+        """
+        body = sl.to_xml(sl.StructureMessage.containing(artefact), version="3.0", validate=False)
+        self.held[artefact.agency_id, artefact.id.upper(), artefact.version] = (artefact.id, body)
 
     def transport(self) -> httpx2.MockTransport:
         """The fake as a transport for `fmr.connect`.
@@ -114,18 +134,29 @@ class FakeFmr:
         if request.url.path == "/ws/fusion/info/product":
             return httpx2.Response(200, json={"Version": "12.5.0"})
         parts = request.url.path.split("/")
-        _, agency, id, version = parts[parts.index("structure") + 1 :]
+        resource, agency, id, version = parts[parts.index("structure") + 1 :]
+        if (agency, id, version) == ("*", "*", "*"):
+            return self._every(resource)
         if id.upper() in self.unreadable:
             return httpx2.Response(422)
         found = self.held.get((agency, id.upper(), version))
         if found is None:
             return httpx2.Response(404)
-        original, body = found
-        # FMR renames the artefact, not the text that happens to contain its id.
-        renamed = re.sub(
-            rf'(id="|:){re.escape(original)}([("])'.encode(), rf"\g<1>{original.upper()}\g<2>".encode(), body
-        )
-        return httpx2.Response(200, content=renamed, headers={"content-type": ML30})
+        return httpx2.Response(200, content=_served(*found), headers={"content-type": ML30})
+
+    def _every(self, resource: str) -> httpx2.Response:
+        # Every artefact of one resource, as one message.
+        if resource in self.failing:
+            return httpx2.Response(500, text="Internal Server Error")
+        served: list[sl.MaintainableArtefact] = []
+        for found in self.held.values():
+            message = sl.read(_served(*found), strict=False)
+            assert isinstance(message, sl.StructureMessage)
+            served.extend(a for a in message.all_artefacts() if a.urn.artefact_class.lower() == resource)
+        if len(served) == 0:
+            return httpx2.Response(404)
+        body = sl.to_xml(sl.StructureMessage.containing(*served), version="3.0", validate=False)
+        return httpx2.Response(200, content=body, headers={"content-type": ML30})
 
     def _codes_removed(self, codelist: sl.Codelist) -> str | None:
         # The version FMR would expect, when this one removes codes from the final version before it.
@@ -158,6 +189,7 @@ class FakeFmr:
         message = sl.read(body, strict=False)
         assert isinstance(message, sl.StructureMessage)
         artefacts = message.all_artefacts()
+        self.actions.update((str(artefact.urn), action) for artefact in artefacts)
         if len(artefacts) > 1:
             return self._submit_whole(artefacts, action)
         (artefact,) = artefacts
@@ -222,6 +254,11 @@ class FakeFmr:
         return httpx2.Response(200, content=registry_response(held, "Success"))
 
 
+def _served(original: str, body: bytes) -> bytes:
+    # What is held as FMR serves it: it renames the artefact, not the text that happens to contain its id.
+    return re.sub(rf'(id="|:){re.escape(original)}([("])'.encode(), rf"\g<1>{original.upper()}\g<2>".encode(), body)
+
+
 def _replaced(artefact: sl.MaintainableArtefact, before: Mapping[Key, object]) -> str | None:
     # The URN an append of `artefact` would replace: itself, held, or the highest stable version held of it.
     agency, id = artefact.agency_id, artefact.id.upper()
@@ -266,3 +303,18 @@ def shipped(*others: str) -> FakeFmr:
     scheme = sl.AgencyScheme("AGENCIES", "SDMX", name={"en": "SDMX Agency Scheme"}, agencies=agencies)
     body = sl.to_xml(sl.StructureMessage.containing(scheme), version="3.0", validate=False)
     return FakeFmr(held={AGENCIES: ("AGENCIES", body)})
+
+
+def pulled(fake: FakeFmr, root: Path, *, when: datetime = datetime(2026, 11, 25, 12, 30, tzinfo=UTC)) -> Against:
+    """Pull a fake as the registry `shared`, for a run assessed against it.
+
+    Args:
+        fake: The fake.
+        root: The pulls directory.
+        when: The clock's time for the pull.
+
+    Returns:
+        What it holds.
+    """
+    with sl.FmrRegistry(f"{FMR.url}/sdmx/v2", api="3.0", transport=fake.transport()) as registry:
+        return Against("shared", read_holdings(pull_registry("shared", FMR.url, registry, root, now=lambda: when)))

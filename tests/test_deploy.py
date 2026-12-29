@@ -1,26 +1,35 @@
+import itertools
 import re
 from collections import Counter
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
+import attrs
 import msgspec
 import pytest
 import sdmxlib as sl
 
-from sdmxlib_migrate import cli
+from sdmxlib_migrate import cli, pull
 from sdmxlib_migrate.apply import Migration, migrate, recommended
 from sdmxlib_migrate.assess import Subject, assess
 from sdmxlib_migrate.config import Fmr
-from sdmxlib_migrate.deploy import DryRun, Standing, dry_run, dry_run_lines
+from sdmxlib_migrate.deploy import DryRun, Since, Standing, dry_run, dry_run_lines
 from sdmxlib_migrate.fmr import Connection, ProductInfo, connect
 from sdmxlib_migrate.holdings import read_holdings
 from sdmxlib_migrate.load import LoadReport, Verdict, load
-from tests.fake_fmr import AGENCIES, FMR, FakeFmr, shipped
-from tests.fixture import NAMES, SOURCE, pull_fixture
+from sdmxlib_migrate.pull import Pull
+from tests.fake_fmr import AGENCIES, FMR, FakeFmr, pulled, shipped
+from tests.fixture import CL_A_2, NAMES, SOURCE, pull_fixture
 from tests.support import cell, fill
 from tests.test_cli import _fixture_config, runner
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("password")]
 SHARED = msgspec.structs.replace(FMR, url="https://fmr.example.ca")
+NO_ANSWERS: Mapping[str, str] = {}
+CL = "urn:sdmx:org.sdmx.infomodel.codelist.Codelist"
+HELD_POLICY = "fixture:fmr.held-version:policy"
+HELD_CL_A = f"fixture:fmr.held-version@{CL}=STC:CL_A(1.0)"
 
 
 @pytest.fixture
@@ -83,20 +92,45 @@ def test_a_shared_fmr_would_be_sent_only_what_it_does_not_hold(migrated: Migrati
     assert "replaces nothing" in "\n".join(dry_run_lines(dry))
 
 
-def _deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeFmr, *args: str, given: str = "") -> str:
-    # `deploy` of the fixture's answered workbook, against the fake FMR: its exit code, then its output.
+def _assessed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeFmr,
+    *assess: str,
+    answer: Mapping[str, str] = NO_ANSWERS,
+) -> list[str]:
+    # The fixture pulled, assessed (with `assess` as more arguments) and its workbook answered, against the fake
+    # FMR: the `deploy` command for it, less where to. `answer` is a policy or a row's key, to its choice.
     config = _fixture_config(tmp_path)
     shared = (
         '[registries.shared]\nurl = "https://fmr.example.ca"\n'
+        '[registries.other]\nurl = "https://other.example.ca"\n'
         '[registries.elsewhere-only]\nurl = "https://x.example"\nsources = []\n'
     )
     _ = config.write_text(config.read_text(encoding="utf-8") + shared, encoding="utf-8")
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     out = tmp_path / "out"
-    assert (
-        runner.invoke(cli.app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]).exit_code == 0
-    )
+
+    def info(_: Fmr) -> ProductInfo:
+        return ProductInfo(version="12.5.0")
+
+    def connected(fmr: Fmr, *, version: str) -> Connection:
+        return connect(fmr, version=version, transport=fake.transport())
+
+    # Each pull of the registry is a second after the one before: no two share a timestamp.
+    clock = itertools.count(1)
+
+    def pull_registry(name: str, url: str, registry: sl.RestRegistry, root: Path) -> Pull:
+        when = datetime(2026, 11, 25, 13, 0, next(clock), tzinfo=UTC)
+        return pull.pull_registry(name, url, registry, root, now=lambda: when)
+
+    monkeypatch.setattr(cli, "product_info", info)
+    monkeypatch.setattr(cli, "connect", connected)
+    monkeypatch.setattr(cli, "pull_registry", pull_registry)
+    monkeypatch.setattr(cli, "DEFAULT_DEPLOYS", tmp_path / "deploy")
+    assessed = runner.invoke(cli.app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out), *assess])
+    assert assessed.exit_code == 0, assessed.output
     (book,) = out.glob("*/decisions-fixture.xlsx")
     for policy in (
         "version.non-final",
@@ -108,19 +142,20 @@ def _deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeFmr, *arg
         key = f"fixture:{policy}:policy"
         fill(book, "Policies", key, Choice=str(cell(book, "Policies", key, "Recommended")))
     fill(book, "Policies", "fixture:version.external:policy", Choice="leave")
+    for key, option in answer.items():
+        fill(book, "Policies" if key.endswith(":policy") else "Decisions", key, Choice=option)
+    return ["deploy", str(book), "-c", str(config), "--pulls", str(pulls)]
 
-    def info(_: Fmr) -> ProductInfo:
-        return ProductInfo(version="12.5.0")
 
-    def connected(fmr: Fmr, *, version: str) -> Connection:
-        return connect(fmr, version=version, transport=fake.transport())
-
-    monkeypatch.setattr(cli, "product_info", info)
-    monkeypatch.setattr(cli, "connect", connected)
-    monkeypatch.setattr(cli, "DEFAULT_DEPLOYS", tmp_path / "deploy")
-    command = ["deploy", str(book), "-c", str(config), "--pulls", str(pulls), *args]
-    result = runner.invoke(cli.app, command, input=given)
+def _run(command: Sequence[str], *args: str, given: str = "") -> str:
+    # A command's exit code, then its output.
+    result = runner.invoke(cli.app, [*command, *args], input=given)
     return f"{result.exit_code}\n{result.output}"
+
+
+def _deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeFmr, *args: str, given: str = "") -> str:
+    # `deploy` of the fixture's answered workbook, against the fake FMR: its exit code, then its output.
+    return _run(_assessed(tmp_path, monkeypatch, fake), *args, given=given)
 
 
 def test_deploy_names_a_registry_the_sources_file_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -302,3 +337,257 @@ def test_deploy_refuses_a_source_the_registry_does_not_receive(tmp_path: Path, m
     output = _deploy(tmp_path, monkeypatch, FakeFmr(), "--to", "elsewhere-only")
     assert output.startswith("2\n")
     assert "elsewhere-only does not receive fixture: its sources are []" in output
+
+
+def _holding_another_version() -> FakeFmr:
+    # A shared FMR holding STC:CL_A at 2.0.0, as another source sent it; the fixture has it at 1.0.
+    fake = shipped()
+    fake.hold(CL_A_2)
+    return fake
+
+
+def _against(fake: FakeFmr, tmp_path: Path, *, sub: str = "held") -> tuple[Subject, Migration]:
+    # The fixture assessed against the fake, as `shared`, and migrated at sdmxlib's recommendations:
+    # `fmr.held-version` has none, and takes its first option, `replace`.
+    subject = Subject(SOURCE, read_holdings(pull_fixture(tmp_path / sub)), NAMES, against=pulled(fake, tmp_path / sub))
+    assessment = assess([subject], sdmxlib="0.93.0")
+    return subject, migrate(subject, assessment, recommended(assessment, "fixture"), sdmxlib="0.93.0")
+
+
+def _replaced_in(fake: FakeFmr) -> set[str]:
+    # What was submitted under REPLACE. An append load sends the FMR's own SDMX:AGENCIES so, with the agencies
+    # the migration adds: sdmxlib's way of adding agencies (`FmrRegistry.submit`).
+    return {urn.split("=", 1)[1] for urn, action in fake.actions.items() if action == "REPLACE"}
+
+
+def _since(subject: Subject, fake: FakeFmr, tmp_path: Path, *, hour: int = 14) -> Since:
+    # What the fake held when the subject was assessed against it, and what it holds now, at `hour`.
+    assert subject.against is not None
+    now = pulled(fake, tmp_path / "now", when=datetime(2026, 11, 25, hour, 0, tzinfo=UTC))
+    return Since(subject.against, now)
+
+
+def _sent(migration: Migration, fake: FakeFmr, held: Since | None) -> tuple[DryRun, LoadReport]:
+    # The dry run of a deploy to the fake as a shared FMR, and its load.
+    with connect(SHARED, version="12.5.0", transport=fake.transport()) as connection:
+        dry, sending = dry_run(migration, connection, to="shared", url=SHARED.url, held=held)
+        started = cli.datetime.now(cli.UTC)
+        return dry, load(migration, connection, sdmxlib="0.93.0", started=started, sending=sending)
+
+
+def test_a_version_the_fmr_holds_another_of_is_sent_under_replace_when_answered_so(tmp_path: Path) -> None:
+    fake = _holding_another_version()
+    held = fake.held["STC", "CL_A", "2.0.0"]
+    subject, migration = _against(fake, tmp_path)
+    dry, report = _sent(migration, fake, _since(subject, fake, tmp_path))
+    assert dry.taken == ()
+    # STC:CL_A(1.0.0) as answered; STC:CL_B(2.0.0) because the load sends 1.0.0 before it, which FMR holds by then.
+    assert [urn.split("=", 1)[1] for urn in dry.replace] == ["STC:CL_A(1.0.0)", "STC:CL_B(2.0.0)"]
+    assert dry.answered == 1
+    assert dry.granularity == "artefact"
+    assert _replaced_in(fake) == {"SDMX:AGENCIES(1.0)", "STC:CL_A(1.0.0)", "STC:CL_B(2.0.0)"}
+    assert Counter(fake.actions.values()) == Counter({"APPEND": 9, "REPLACE": 3})
+    assert {key[2] for key in fake.held if key[:2] == ("STC", "CL_A")} == {"1.0.0", "2.0.0"}
+    assert {key[2] for key in fake.held if key[:2] == ("STC", "CL_B")} == {"1.0.0", "2.0.0"}
+    # What the FMR held is as it was.
+    assert fake.held["STC", "CL_A", "2.0.0"] == held
+    sent = {a.urn.split("=", 1)[1]: a.verdict for a in report.artefacts}
+    assert sent["STC:CL_A(1.0.0)"] is Verdict.ACCEPTED
+    assert sent["STC:CL_B(2.0.0)"] is Verdict.ACCEPTED
+    lines = "\n".join(dry_run_lines(dry))
+    assert "sends 2 of the new under replace, where FMR adds a version beside the ones it holds:" in lines
+    assert "1 as answered (fmr.held-version): versions of artefacts shared holds" in lines
+    assert "1 of artefacts this load sends more than one version of" in lines
+    assert "assess --against" not in lines
+
+
+def test_a_run_not_assessed_against_the_fmr_sends_nothing_under_replace_and_names_assess_against(
+    migrated: Migration,
+) -> None:
+    fake = _holding_another_version()
+    dry, report = _sent(migrated, fake, None)
+    assert (dry.replace, dry.answered, dry.against) == ((), 0, None)
+    assert _replaced_in(fake) == {"SDMX:AGENCIES(1.0)"}
+    # One at a time under append, STC:CL_B(2.0.0) follows 1.0.0 and is refused.
+    assert dry.held_versions == 1
+    assert dry.refused[f"{CL}=STC:CL_B(2.0.0)"].startswith("FMR holds it at the stable version 1.0.0")
+    assert ("STC", "CL_B", "2.0.0") not in fake.held
+    # The dry run looked up only the URNs it sends, so it did not see STC:CL_A(2.0.0), and FMR refused 1.0.0.
+    assert f"{CL}=STC:CL_A(1.0.0)" not in dry.refused
+    (unforeseen,) = (a for a in report.artefacts if a.urn.endswith("STC:CL_A(1.0.0)"))
+    assert unforeseen.verdict is Verdict.REFUSED
+    assert ("STC", "CL_A", "1.0.0") not in fake.held
+    assert (
+        "1 of those are versions of artefacts shared holds another version of by then, which FMR refuses under "
+        "append: assessed with `--against shared`, each is asked about or sent under replace"
+    ) in "\n".join(dry_run_lines(dry))
+
+
+def test_what_the_fmr_holds_is_never_sent_under_replace(tmp_path: Path) -> None:
+    # Answered `replace` while the FMR did not hold STC:CL_A(1.0.0); it has since taken one with other content.
+    fake = _holding_another_version()
+    subject, migration = _against(fake, tmp_path)
+    assert [urn.split("=", 1)[1] for urn in migration.applied.replaces] == ["STC:CL_A(1.0.0)"]
+    fake.hold(attrs.evolve(CL_A_2, version="1.0.0"))
+    with connect(SHARED, version="12.5.0", transport=fake.transport()) as connection:
+        held = _since(subject, fake, tmp_path)
+        dry, sending = dry_run(migration, connection, to="shared", url=SHARED.url, held=held)
+    assert f"{CL}=STC:CL_A(1.0.0)" not in dry.replace
+    assert f"{CL}=STC:CL_A(1.0.0)" not in sending.replace
+    assert f"{CL}=STC:CL_A(1.0.0)" not in dry.sends
+    assert [a.urn.split("=", 1)[1] for a in dry.conflicts] == ["STC:CL_A(1.0.0)"]
+
+
+def test_a_local_fmr_is_replaced_in_whole_whatever_was_answered(tmp_path: Path) -> None:
+    fake = _holding_another_version()
+    subject, migration = _against(fake, tmp_path)
+    fake.hold(attrs.evolve(CL_A_2, id="CL_LOW"))
+    with connect(FMR, version="12.5.0", transport=fake.transport()) as connection:
+        held = _since(subject, fake, tmp_path)
+        dry, sending = dry_run(migration, connection, to="local", url=FMR.url, held=held)
+    assert (dry.replace, sending.replace, sending.only, dry.taken) == ((), (), None, ())
+    assert len(dry.sends) == len(dry.artefacts)
+
+
+def test_deploy_assessed_against_the_fmr_sends_the_answered_versions_under_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _holding_another_version()
+    command = _assessed(tmp_path, monkeypatch, fake, "--against", "shared", answer={HELD_CL_A: "replace"})
+    assert "~against-shared@20261125T130001Z" in command[1]
+    output = _run(command, "--to", "shared", "--confirm", "shared")
+    assert output.startswith("0\n"), output
+    # Pulled again for the deploy: the plan is made against what it holds now.
+    assert sorted(p.name for p in (tmp_path / "pulls" / "registry.shared").iterdir()) == [
+        "20261125T130001Z",
+        "20261125T130002Z",
+    ]
+    assert "shared: holds 2 artefacts" in output
+    assert "sends 2 of the new under replace" in output
+    assert "sdmxlib expects FMR to refuse" not in output
+    assert fake.actions[f"{CL}=STC:CL_A(1.0.0)"] == "REPLACE"
+    assert {key[2] for key in fake.held if key[:2] == ("STC", "CL_A")} == {"1.0.0", "2.0.0"}
+    report = _report(tmp_path)
+    assert all(a.verdict is Verdict.ACCEPTED for a in report.artefacts)
+    assert all(a.agrees for a in report.artefacts)
+    (path,) = (tmp_path / "deploy").glob("*/fixture/shared/dry-run.json")
+    dry = msgspec.json.Decoder(DryRun).decode(path.read_bytes())
+    assert (dry.against, dry.answered, len(dry.replace), dry.taken) == ("20261125T130002Z", 1, 2, ())
+
+
+def test_a_version_the_fmr_took_since_the_assessment_is_found(tmp_path: Path) -> None:
+    fake = _holding_another_version()
+    subject, migration = _against(fake, tmp_path)
+    # Since the assessment: another source's STC:CL_LOW(2.0.0), and STC:CL_X, which this migration has none of.
+    fake.hold(attrs.evolve(CL_A_2, id="CL_LOW"))
+    fake.hold(attrs.evolve(CL_A_2, id="CL_X"))
+    with connect(SHARED, version="12.5.0", transport=fake.transport()) as connection:
+        held = _since(subject, fake, tmp_path)
+        dry, _ = dry_run(migration, connection, to="shared", url=SHARED.url, held=held)
+    assert dry.taken == (f"{CL}=STC:CL_LOW(2.0.0)",)
+    assert "shared has taken 1 since the run was assessed against it" in "\n".join(dry_run_lines(dry))
+
+
+def test_what_an_earlier_deploy_of_the_migration_sent_is_not_taken_and_the_rest_follows_under_replace(
+    tmp_path: Path,
+) -> None:
+    # A deploy that stopped part way: the FMR holds STC:CL_B(1.0.0) of this migration, and not 2.0.0.
+    fake = _holding_another_version()
+    subject, migration = _against(fake, tmp_path)
+    _ = _sent(migration, fake, _since(subject, fake, tmp_path))
+    for key in (("STC", "CL_B", "2.0.0"), ("STC", "DSD_A", "1.0.0"), ("STC", "DF_A", "1.0.0")):
+        del fake.held[key]
+    fake.actions.clear()
+    dry, report = _sent(migration, fake, _since(subject, fake, tmp_path, hour=15))
+    assert dry.taken == ()
+    assert [urn.split("=", 1)[1] for urn in dry.sends] == ["STC:CL_B(2.0.0)", "STC:DSD_A(1.0.0)", "STC:DF_A(1.0.0)"]
+    assert ([urn.split("=", 1)[1] for urn in dry.replace], dry.answered) == (["STC:CL_B(2.0.0)"], 0)
+    assert fake.actions == {
+        f"{CL}=STC:CL_B(2.0.0)": "REPLACE",
+        "urn:sdmx:org.sdmx.infomodel.datastructure.DataStructure=STC:DSD_A(1.0.0)": "APPEND",
+        "urn:sdmx:org.sdmx.infomodel.datastructure.Dataflow=STC:DF_A(1.0.0)": "APPEND",
+    }
+    assert all(a.verdict is Verdict.ACCEPTED for a in report.artefacts)
+
+
+def test_deploy_stops_when_the_fmr_has_taken_a_version_since_the_assessment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _holding_another_version()
+    # Answered for the rule: still no answer was given knowing of what the FMR took afterwards.
+    command = _assessed(tmp_path, monkeypatch, fake, "--against", "shared", answer={HELD_POLICY: "replace"})
+    fake.hold(attrs.evolve(CL_A_2, id="CL_LOW"))
+    sent = fake.submissions
+    output = _run(command, "--to", "shared", "--confirm", "shared")
+    assert output.startswith("1\n"), output
+    assert "shared has taken 1 versions since fixture@" in output
+    assert "assess again with --against shared and --from the answers' directory, then deploy that" in output
+    assert "nothing was sent (STC:CL_LOW(2.0.0))" in output
+    assert fake.submissions == sent
+
+
+def test_deploy_again_of_a_run_assessed_against_the_fmr_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _holding_another_version()
+    command = _assessed(tmp_path, monkeypatch, fake, "--against", "shared", answer={HELD_CL_A: "replace"})
+    assert _run(command, "--to", "shared", "--confirm", "shared").startswith("0\n")
+    sent = fake.submissions
+    output = _run(command, "--to", "shared", "--confirm", "shared")
+    assert output.startswith("0\n"), output
+    assert "Nothing to send: shared holds every artefact." in output
+    assert fake.submissions == sent
+
+
+def test_deploy_answered_omit_sends_neither_the_version_nor_a_replace_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _holding_another_version()
+    command = _assessed(tmp_path, monkeypatch, fake, "--against", "shared", answer={HELD_CL_A: "omit"})
+    output = _run(command, "--to", "shared", "--confirm", "shared")
+    assert output.startswith("0\n"), output
+    assert f"{CL}=STC:CL_A(1.0.0)" not in fake.actions
+    assert {key[2] for key in fake.held if key[:2] == ("STC", "CL_A")} == {"2.0.0"}
+
+
+def test_deploy_refuses_a_run_assessed_against_another_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _holding_another_version()
+    command = _assessed(tmp_path, monkeypatch, fake, "--against", "shared", answer={HELD_CL_A: "replace"})
+    output = _run(command, "--to", "other", "--confirm", "other")
+    assert output.startswith("2\n"), output
+    assert "was assessed against shared: deploy it there, or assess again with --against other" in output
+    assert fake.submissions == 0
+
+
+def test_a_run_assessed_against_a_registry_applies_offline_from_its_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _holding_another_version()
+    command = _assessed(tmp_path, monkeypatch, fake, "--against", "shared", answer={HELD_CL_A: "omit"})
+
+    def unreachable(_: Fmr) -> ProductInfo:
+        raise AssertionError
+
+    monkeypatch.setattr(cli, "product_info", unreachable)
+    output = _run(["apply", *command[1:], "--out", str(tmp_path / "apply")])
+    assert output.startswith("0\n"), output
+    assert "left out by fmr.held-version: 1" in output
+    assert len(list((tmp_path / "pulls" / "registry.shared").iterdir())) == 1
+
+
+def test_assess_against_a_registry_the_sources_file_does_not_name_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _fixture_config(tmp_path)
+    _ = pull_fixture(tmp_path / "pulls")
+
+    def info(_: Fmr) -> ProductInfo:
+        return ProductInfo(version="12.5.0")
+
+    monkeypatch.setattr(cli, "product_info", info)
+    arguments = ["assess", "-c", str(config), "--pulls", str(tmp_path / "pulls"), "--out", str(tmp_path / "out")]
+    result = runner.invoke(cli.app, [*arguments, "--against", "elsewhere"])
+    assert result.exit_code == 2
+    assert "no FMR named 'elsewhere'" in result.output

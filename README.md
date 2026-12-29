@@ -98,6 +98,27 @@ new pull, carry the answers already given into the new workbooks:
 sdmxlib-migrate assess --from data/assess/<previous run>
 ```
 
+### Against a registry that already holds artefacts
+
+A registry that other sources were deployed to holds artefacts this source
+also has, often at another version. Assess against it:
+
+```bash
+sdmxlib-migrate assess siscc-demo --against staging   # a name under [registries], or local
+```
+
+`--against` pulls everything the registry holds, as `pull` does a source,
+into `data/raw/registry.<name>/<started>/`, and gives it to sdmxlib's plan.
+The plan then asks `fmr.held-version` about each version the registry does
+not hold of an artefact it holds at a stable version: send it under
+`replace`, where FMR adds it beside the versions it holds, or leave it out
+with what references it. sdmxlib recommends neither. The other version
+rules judge against the registry too (`fmr.lower-version`,
+`fmr.version-increment`).
+
+The run id ends `~against-<name>@<pull>`, so `apply`, `answers` and `deploy`
+read the same registry pull the answers were given against, offline.
+
 ## The answers file
 
 Owners answer in the workbook; the answers are kept as text, to review in a
@@ -194,13 +215,25 @@ call.
 Agencies are added to an agency scheme it holds, `SDMX:AGENCIES` among
 them, and every agency it declares stays as it is.
 
+A run assessed against the FMR it is deployed to (`assess --against`) sends
+under `replace` each version answered so (`fmr.held-version`), and each
+version of an artefact the migration brings more than one version of, where
+append would refuse it. Everything else goes under `append`. Only a URN the
+FMR does not hold is sent under `replace`, so nothing it holds changes, and
+the dry run lists what goes under `replace`. The deploy pulls the registry
+again first. If it has taken a version since the assessment, of an artefact
+the deploy sends another version of, no answer was given knowing of it: the
+deploy stops, sends nothing, and says to assess again with `--against` and
+`--from`. A run assessed against one registry deploys to that registry and
+to `local`.
+
 Adding is stricter than replacing. FMR refuses, under append, any version
 of an artefact it already holds at a stable version (`1.0.0` and up, no
 suffix), so of two stable versions of one artefact the second is refused,
 with what references it. It also refuses what references an artefact that
 is neither sent nor held. sdmxlib predicts these (`fmr.append-held`,
 `fmr.append-reference`), and the dry run lists them before anything is
-sent. The dry run compares what the FMR holds with what sdmxlib expects it
+sent. `assess --against` is the way to send such a version. The dry run compares what the FMR holds with what sdmxlib expects it
 to hold when added to, so an agency scheme that keeps its own agencies is
 identical, not changed.
 

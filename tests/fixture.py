@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
+import sdmxlib as sl
 
 from sdmxlib_migrate.config import Profile, Source
 from sdmxlib_migrate.pull import Pull, pull
@@ -13,6 +14,8 @@ SOURCE = Source(id="fixture", url="https://nsi.example/rest", test_agencies=("TE
 STARTED = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 #: Names for the sub-agency the fixture's CA1.QOL:CL_Q needs declared, and its new scheme.
 NAMES = {"CA1.QOL": {"en": "Quality of life"}, "CA1:AGENCIES": {"en": "AGENCIES"}}
+#: A stable version of the fixture's STC:CL_A that the fixture does not hold, as a registry loaded before might.
+CL_A_2 = sl.Codelist("CL_A", "STC", version="2.0.0", name={"en": "A"}, codes=[sl.Code(id="X", name={"en": "X"})])
 
 
 def nsi(failing: frozenset[str] = frozenset()) -> httpx2.MockTransport:
