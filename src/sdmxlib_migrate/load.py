@@ -154,11 +154,15 @@ class Sending:
     only: tuple[str, ...] | None
     """The URNs to send, of what the migration holds: for an FMR only added to, what it does not hold; None
     sends everything, replacing what it holds."""
-    held: tuple[sl.MaintainableArtefact, ...]
-    """The artefacts the FMR holds, as it serves them: what the predictions depend on."""
+    held: tuple[sl.MaintainableArtefact | str, ...]
+    """What the FMR holds, each artefact as it serves it, or its URN: what the predictions depend on."""
     granularity: Granularity = "artefact"
     """How it is sent: under append, FMR 12.5.0 refuses a second stable version of an artefact sent after the
     first, and accepts both in one message (sdmxlib#673, #677)."""
+    replace: tuple[str, ...] = ()
+    """The URNs of `only` sent under `replace` in a load that adds: versions the FMR does not hold of artefacts
+    it holds, each answered `replace` (`fmr.held-version`). FMR refuses any version of a held artefact under
+    append, and under replace adds one it does not hold (sdmxlib#714)."""
 
 
 def _loaded(
@@ -203,7 +207,9 @@ def load(
     A local FMR is sent everything, replacing what it holds. Any other is
     sent only what it does not hold (`FmrRegistry.submit(only=)`), and the
     report is of those. An agency scheme sent to it adds its agencies to the
-    one the FMR holds, and every agency that one declares stays.
+    one the FMR holds, and every agency that one declares stays. What
+    `Sending.replace` names of it is sent under `replace`, the rest under
+    `append`.
 
     Args:
         migration: What `migrate` made.
@@ -229,12 +235,17 @@ def load(
         raise FmrError(msg)
     only = None if sending is None else sending.only
     granularity: Granularity = "artefact" if sending is None else sending.granularity
+    replace = () if sending is None else sending.replace
     action = fmr.write.action
     predictions = migration.applied.expected_for(
-        action=action, held=() if sending is None else sending.held, only=only, granularity=granularity
+        action=action,
+        held=() if sending is None else sending.held,
+        only=only,
+        granularity=granularity,
+        replace=replace,
     )
     submitted = fmr.registry.submit(
-        migration.message, target=migration.target, action=action, only=only, granularity=granularity
+        migration.message, target=migration.target, action=action, only=only, granularity=granularity, replace=replace
     )
     results = {result.urn: result for result in submitted.results}
     sent = {str(artefact.urn): artefact for artefact in migration.message.all_artefacts()}

@@ -14,6 +14,9 @@ What is ours is where a pull lives and how its answers are read:
   *refused*. Where the source's profile says so (`dotstat`), a 501 is read
   as *unsupported*: the source holds none, and that is not a failed pull.
 - `load_pull` refuses a file that no longer matches its recorded digest.
+- A registry deployed to is pulled the same way (`pull_registry`), through
+  SDMX REST 2.0 as SDMX-ML 3.0, into `<root>/registry.<name>/<started>/`:
+  what it holds when a run is assessed against it.
 """
 
 import hashlib
@@ -187,6 +190,65 @@ def pull(
         msg = f"{source.id}: {err}"
         raise PullError(msg) from err
     manifest = Manifest(source=source.id, url=source.url, api=source.api, started=started, finished=now())
+    _ = (directory / PULL).write_bytes(msgspec.json.format(msgspec.json.encode(manifest)))
+    return load_pull(directory)
+
+
+def registry_key(name: str) -> str:
+    """Where a registry's pulls live under the pulls directory.
+
+    Args:
+        name: The registry's name in the sources file, or `local`.
+
+    Returns:
+        `registry.<name>`. A source id holds no `.`, so no source's pulls are there.
+    """
+    return f"registry.{name}"
+
+
+def pull_registry(
+    name: str,
+    url: str,
+    registry: sl.RestRegistry,
+    root: Path,
+    *,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> Pull:
+    """Copy every structure a registry deployed to holds into a new pull under `root`.
+
+    Args:
+        name: The registry's name in the sources file, or `local`.
+        url: Its root, for the pull's record.
+        registry: sdmxlib's client to it, open, reading SDMX REST 2.0 (`fmr.Connection.registry`).
+        root: The pulls directory; the pull goes in `<root>/registry.<name>/<started>/`.
+        now: The clock, for the pull's timestamps.
+
+    Returns:
+        The pull.
+
+    Raises:
+        PullError: When a pull with the same timestamp already exists, the
+            registry cannot be reached, or a resource came back with neither
+            a document nor an answer that none is held: what it holds is
+            then not known whole.
+    """
+    started = now()
+    directory = root / registry_key(name) / started.strftime(_STAMP)
+    try:
+        directory.mkdir(parents=True)
+    except FileExistsError as err:
+        msg = f"{directory} already exists"
+        raise PullError(msg) from err
+    try:
+        records = registry.download_all_structures(directory, fmt=sl.StructureFormat.SDMX_ML_3_0)
+    except sl.RegistryUnavailable as err:
+        msg = f"{name}: {err}"
+        raise PullError(msg) from err
+    refused = [record.resource for record in records if record.status == "refused"]
+    if len(refused) > 0:
+        msg = f"{name}: what it holds could not be read whole; it refused {', '.join(refused)}"
+        raise PullError(msg)
+    manifest = Manifest(source=name, url=url, api=SdmxApi.V3_0, started=started, finished=now())
     _ = (directory / PULL).write_bytes(msgspec.json.format(msgspec.json.encode(manifest)))
     return load_pull(directory)
 

@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
+import attrs
 import msgspec
 import pytest
 import sdmxlib as sl
@@ -13,8 +14,8 @@ from sdmxlib_migrate.assessment import Assessment
 from sdmxlib_migrate.fmr import connect
 from sdmxlib_migrate.holdings import read_holdings
 from sdmxlib_migrate.load import Verdict, load
-from tests.fake_fmr import FMR, FakeFmr
-from tests.fixture import NAMES, SOURCE, pull_fixture
+from tests.fake_fmr import FMR, FakeFmr, pulled, shipped
+from tests.fixture import CL_A_2, NAMES, SOURCE, pull_fixture
 
 pytestmark = pytest.mark.unit
 
@@ -206,3 +207,34 @@ def test_a_test_load_leaves_out_what_an_unnamed_top_level_agency_maintains(subje
     result = fates(migrate(untested, assessment, answers(assessment), sdmxlib="0.93.0", omit_unnamed=True))
     assert result["TEST:CL_T(1.0)"] == (Action.LEFT_OUT, None)
     assert result["SDMX:AGENCIES(1.0)"] == (Action.MIGRATED, "SDMX:AGENCIES(1.0)")
+
+
+CL_A = "urn:sdmx:org.sdmx.infomodel.codelist.Codelist=STC:CL_A(1.0.0)"
+HELD_VERSION = "fixture:fmr.held-version@urn:sdmx:org.sdmx.infomodel.codelist.Codelist=STC:CL_A(1.0)"
+
+
+def _against(subject: Subject, tmp_path: Path) -> Subject:
+    # The fixture, against a registry holding STC:CL_A at 2.0.0, which the fixture has at 1.0.
+    fake = shipped()
+    fake.hold(CL_A_2)
+    return attrs.evolve(subject, against=pulled(fake, tmp_path / "held"))
+
+
+def test_a_held_version_answered_replace_is_migrated_and_named_for_the_load(subject: Subject, tmp_path: Path) -> None:
+    held = _against(subject, tmp_path)
+    assessment = assess([held], sdmxlib="0.93.0", now=lambda: NOW)
+    migration = migrated(held, assessment, overrides={HELD_VERSION: "replace"})
+    assert migration.applied.replaces == (CL_A,)
+    assert CL_A in {str(a.urn) for a in migration.message.all_artefacts()}
+
+
+def test_a_held_version_answered_omit_is_left_out(subject: Subject, tmp_path: Path) -> None:
+    held = _against(subject, tmp_path)
+    assessment = assess([held], sdmxlib="0.93.0", now=lambda: NOW)
+    migration = migrated(held, assessment, overrides={HELD_VERSION: "omit"})
+    assert migration.applied.replaces == ()
+    assert CL_A not in {str(a.urn) for a in migration.message.all_artefacts()}
+    (fate,) = (a for a in migration.report.applied if a.source.endswith("=STC:CL_A(1.0)"))
+    assert fate.action is Action.LEFT_OUT
+    assert fate.because[0] == "fmr.held-version: left out of the result, with what references it"
+    assert "fmr.held-version: omit (answered, test)" in fate.because

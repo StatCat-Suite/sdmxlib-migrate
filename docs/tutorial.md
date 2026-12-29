@@ -359,6 +359,20 @@ added one version at a time: of the demo's artefacts, some 660 are such a
 version or reference one. The dry run lists them before anything is
 sent.
 
+To send them, assess against the registry:
+
+```bash
+uv run sdmxlib-migrate assess siscc-demo --against staging --from "$RUN"
+```
+
+This pulls what `staging` holds and plans against it. The workbook gains a
+`fmr.held-version` policy and a row for each version `staging` does not hold
+of an artefact it holds: `replace` sends it, and FMR adds it beside the
+versions it holds; `omit` leaves it out with what references it. Deploying
+that run sends those versions under `replace`, with each version of an
+artefact the migration brings more than one version of, and everything else
+under `append`. Nothing `staging` holds changes.
+
 ## Where to go from here
 
 - Run it on a source of your own: copy `examples/sources.toml` and

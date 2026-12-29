@@ -26,7 +26,7 @@ from sdmxlib_migrate.answers import (
 )
 from sdmxlib_migrate.apply import ApplyError, Migration, migrate, recommended, write_migration
 from sdmxlib_migrate.apply import report_lines as apply_lines
-from sdmxlib_migrate.assess import RunIdError, Subject, parse_run_id, sdmxlib_version, summarise
+from sdmxlib_migrate.assess import Against, RunIdError, Subject, parse_run_id, sdmxlib_version, summarise
 from sdmxlib_migrate.assess import assess as assess_subjects
 from sdmxlib_migrate.assessment import Assessment
 from sdmxlib_migrate.catalogue import ConflictError, Member, blocking, catalogue_report, catalogue_text
@@ -42,12 +42,12 @@ from sdmxlib_migrate.config import (
     load_agency_names,
     load_config,
 )
-from sdmxlib_migrate.deploy import dry_run, dry_run_lines
+from sdmxlib_migrate.deploy import DryRun, Since, dry_run, dry_run_lines
 from sdmxlib_migrate.fmr import Connection, FmrError, FmrUnavailableError, connect, product_info, require_local
 from sdmxlib_migrate.holdings import Holdings, HoldingsError, read_holdings
 from sdmxlib_migrate.load import LoadReport, load, report_lines
 from sdmxlib_migrate.profiles import conventions
-from sdmxlib_migrate.pull import Outcome, Pull, PullError, latest_pull, load_pull
+from sdmxlib_migrate.pull import Outcome, Pull, PullError, latest_pull, load_pull, pull_registry, registry_key
 from sdmxlib_migrate.pull import pull as pull_source
 from sdmxlib_migrate.renames import rename_lines, renames, write_renames
 from sdmxlib_migrate.workbook import (
@@ -241,12 +241,23 @@ def _holdings(pull: Pull) -> Holdings:
         _fail(err, EXIT_BAD_INPUT)
 
 
-def _latest(source: Source, parsed: Config, names: AgencyNames, pulls: Path) -> Subject:
+def _latest(source: Source, parsed: Config, names: AgencyNames, pulls: Path, against: Against | None = None) -> Subject:
     try:
         pulled = latest_pull(pulls, source.id)
     except PullError as err:
         _fail(err, EXIT_BAD_INPUT)
-    return Subject(source, _holdings(pulled), names, parsed.target)
+    return Subject(source, _holdings(pulled), names, parsed.target, against)
+
+
+def _pull_registry(name: str, fmr: Fmr, connection: Connection, pulls: Path) -> Against:
+    # What a registry holds now, pulled and read.
+    try:
+        pulled = pull_registry(name, fmr.url, connection.registry, pulls)
+    except PullError as err:
+        _fail(err, EXIT_FAILED)
+    held = Against(name, _holdings(pulled))
+    typer.echo(f"{name}: holds {len(held.holdings.artefacts)} artefacts ({pulled.directory})")
+    return held
 
 
 def _answers_for(
@@ -279,8 +290,9 @@ def _assess_one(subject: Subject, out: Path, previous: Path | None, catalogue: C
     typer.echo(f"  {path}")
 
 
+# Each option of a typer command is a parameter of its function, and `assess` has six: approved in GH-13.
 @app.command("assess")
-def assess_command(
+def assess_command(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     sources: Annotated[list[str] | None, typer.Argument(help="Source ids; every source by default.")] = None,
     config: Annotated[
         Path, typer.Option("--config", "-c", envvar="SDMXLIB_MIGRATE_CONFIG", help="The sources file.")
@@ -294,13 +306,26 @@ def assess_command(
             help="A directory holding a workbook or answers file, or a directory of runs, to carry answers from.",
         ),
     ] = None,
+    against: Annotated[
+        str | None,
+        typer.Option(
+            "--against",
+            help="An FMR the sources are deployed to (local, or a name under [registries]): pull what it holds "
+            "and plan against it, asking about each version it does not hold of an artefact it holds.",
+        ),
+    ] = None,
 ) -> None:
     """Plan each source's latest pull with sdmxlib, as its own run, into one decisions workbook per source."""
     parsed = _config(config)
     names = _names(config)
     catalogue = _catalogue(config)
+    held = None
+    if against is not None:
+        fmr = _registry(parsed, against)
+        with _connect(fmr, _fmr_release(parsed)) as connection:
+            held = _pull_registry(against, fmr, connection, pulls)
     for source in _selected(parsed, sources):
-        _assess_one(_latest(source, parsed, names, pulls), out, previous, catalogue)
+        _assess_one(_latest(source, parsed, names, pulls, held), out, previous, catalogue)
 
 
 @app.command("catalogue")
@@ -404,27 +429,33 @@ def _answered(path: Path, config: Path, pulls: Path) -> tuple[Meta, Subject, Ass
     names = _names(config)
     meta = _answered_meta(path)
     try:
-        run_pulls, version, target = parse_run_id(meta.run)
+        run = parse_run_id(meta.run)
     except RunIdError as err:
         _fail(err, EXIT_BAD_INPUT)
-    if version != sdmxlib_version():
+    if run.sdmxlib != sdmxlib_version():
         problem = (
-            f"{path} was answered against sdmxlib {version}; this is {sdmxlib_version()}. "
+            f"{path} was answered against sdmxlib {run.sdmxlib}; this is {sdmxlib_version()}. "
             "Re-assess with --from its directory to carry the answers over"
         )
         _fail(ApplyError([problem]), EXIT_BAD_INPUT)
-    if target != parsed.target.label:
+    if run.target != parsed.target.label:
         problem = (
-            f"{path} was answered for {target}; {parsed.target.label} is configured. "
+            f"{path} was answered for {run.target}; {parsed.target.label} is configured. "
             "Re-assess with --from its directory to carry the answers over"
         )
         _fail(ApplyError([problem]), EXIT_BAD_INPUT)
-    sources = _selected(parsed, [source for source, _ in run_pulls])
+    sources = _selected(parsed, [source for source, _ in run.pulls])
     try:
-        pulled = [load_pull(pulls / source / pull) for source, pull in run_pulls]
+        pulled = [load_pull(pulls / source / pull) for source, pull in run.pulls]
+        # What the registry held when the run was assessed against it: the plan the answers were given to.
+        held = (
+            None
+            if run.against is None
+            else Against(run.against[0], _holdings(load_pull(pulls / registry_key(run.against[0]) / run.against[1])))
+        )
     except PullError as err:
         _fail(err, EXIT_BAD_INPUT)
-    subjects = [Subject(s, _holdings(p), names, parsed.target) for s, p in zip(sources, pulled, strict=True)]
+    subjects = [Subject(s, _holdings(p), names, parsed.target, held) for s, p in zip(sources, pulled, strict=True)]
     assessment = assess_subjects(subjects)
     subject = next((s for s in subjects if s.source.id == meta.source), None)
     if subject is None:
@@ -551,34 +582,33 @@ def deploy_command(
     """Deploy a source's answers to an FMR: a dry run first, then, confirmed, the load and its read-back.
 
     A local FMR is replaced in. Any other is only added to: what it does not
-    hold, and nothing it holds is replaced.
+    hold, and nothing it holds is replaced. A run assessed against it
+    (assess --against) sends under replace each version it does not hold of
+    an artefact it holds that was answered so, and stops when it has taken a
+    version since that no answer knew of.
     """
     parsed = _config(config)
     fmr = _registry(parsed, to)
-    release = _fmr_release(parsed)
-    meta = _answered_meta(answered)
-    if not fmr.receives(meta.source):
-        receives = [] if fmr.sources is None else list(fmr.sources)
-        _fail(FmrError(f"{to} does not receive {meta.source}: its sources are {receives}"), EXIT_BAD_INPUT)
     if confirm is not None and confirm != to:
         _fail(FmrError(f"--confirm {confirm!r} is not --to {to!r}"), EXIT_BAD_INPUT)
-    meta, migration = _migration(answered, config, pulls)
+    _receives(fmr, to, _answered_meta(answered).source)
+    meta, subject, assessment, answers = _answered(answered, config, pulls)
+    assessed = _assessed_against(subject, to, answered)
+    try:
+        migration = migrate(subject, assessment, answers, sdmxlib=sdmxlib_version())
+    except ApplyError as err:
+        _fail(err, EXIT_BAD_INPUT)
     directory = DEFAULT_DEPLOYS / meta.run / meta.source / to
     directory.mkdir(parents=True, exist_ok=True)
-    with _connect(fmr, release) as connection:
-        dry, sending = dry_run(migration, connection, to=to, url=fmr.url)
-        path = directory / "dry-run.json"
-        _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
+    with _connect(fmr, _fmr_release(parsed)) as connection:
+        # Assessed against this FMR, everything it holds now is read, to predict from and to compare.
+        held = None if assessed is None else Since(assessed, _pull_registry(to, fmr, connection, pulls))
+        dry, sending = dry_run(migration, connection, to=to, url=fmr.url, held=held)
+        _ = (directory / "dry-run.json").write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
         for line in dry_run_lines(dry):
             typer.echo(line)
-        typer.echo(f"  {path}")
-        if len(conflicts := dry.conflicts) > 0:
-            named = ", ".join(a.urn.split("=", 1)[1] for a in conflicts)
-            msg = (
-                f"{to} holds {len(conflicts)} of these artefacts with other content, and nothing chooses between "
-                f"them: settle each where it is maintained, then deploy again; nothing was sent ({named[:2000]})"
-            )
-            _fail(ConflictError(msg), EXIT_FAILED)
+        typer.echo(f"  {directory / 'dry-run.json'}")
+        _settled(dry, to)
         if len(dry.sends) == 0:
             typer.echo(f"Nothing to send: {to} holds every artefact.")
             return
@@ -587,6 +617,44 @@ def deploy_command(
             return
         report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), sending=sending)
     _write_load(report, directory)
+
+
+def _assessed_against(subject: Subject, to: str, answered: Path) -> Against | None:
+    # What the FMR deployed to held when the run was assessed against it. A run assessed against another
+    # goes only to local, as one assessed against none does.
+    against = subject.against
+    if against is not None and to not in {against.name, LOCAL}:
+        problem = (
+            f"{answered} was assessed against {against.name}: deploy it there, or assess again with --against {to}"
+        )
+        _fail(FmrError(problem), EXIT_BAD_INPUT)
+    return against if against is not None and against.name == to else None
+
+
+def _receives(fmr: Fmr, to: str, source: str) -> None:
+    # Refuse a source the FMR is not configured to receive.
+    if not fmr.receives(source):
+        receives = [] if fmr.sources is None else list(fmr.sources)
+        _fail(FmrError(f"{to} does not receive {source}: its sources are {receives}"), EXIT_BAD_INPUT)
+
+
+def _settled(dry: DryRun, to: str) -> None:
+    # Stop a deploy to an FMR that holds any of it with other content, or has taken a version nobody was asked about.
+    if len(dry.taken) > 0:
+        named = ", ".join(urn.split("=", 1)[1] for urn in dry.taken)
+        msg = (
+            f"{to} has taken {len(dry.taken)} versions since {dry.run} was assessed against it, of artefacts this "
+            f"sends another version of, and no answer knew of them: assess again with --against {to} and --from "
+            f"the answers' directory, then deploy that; nothing was sent ({named[:2000]})"
+        )
+        _fail(ConflictError(msg), EXIT_FAILED)
+    if len(conflicts := dry.conflicts) > 0:
+        named = ", ".join(a.urn.split("=", 1)[1] for a in conflicts)
+        msg = (
+            f"{to} holds {len(conflicts)} of these artefacts with other content, and nothing chooses between "
+            f"them: settle each where it is maintained, then deploy again; nothing was sent ({named[:2000]})"
+        )
+        _fail(ConflictError(msg), EXIT_FAILED)
 
 
 def _confirmed(to: str, sends: int, url: str) -> bool:

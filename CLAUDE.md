@@ -25,6 +25,11 @@ README.md describes the flow and each command.
   `verify` refuses any other, and `deploy` to any other only adds what it
   does not hold (`FmrRegistry.submit(only=)`), agencies to an agency scheme
   it holds included, after a dry run and a typed confirmation (`fmr.Write`).
+  Nothing a shared FMR holds changes. The `replace` action is sent to one
+  only for a URN it does not hold (`FmrRegistry.submit(replace=)`), where
+  FMR adds a version beside the ones it holds: a version answered `replace`
+  (`fmr.held-version`), or one of an artefact the migration brings more than
+  one version of, and only in a run assessed against that FMR.
 - **Do not trust a 200 from FMR.** Compare the URNs its submission report
   accepted with what was sent.
 - **No secrets in the repo.** A sources file names environment variables;
@@ -60,10 +65,12 @@ trailer, and pull request descriptions, issues and comments carry no
 - Repository: github.com/StatCat-Suite/sdmxlib-migrate.
 - `src/sdmxlib_migrate/` — `config.py` (the sources file: sources, target; and `agencies.toml`),
   `profiles.py` (what a source's software does beyond SDMX: `dotstat`),
-  `pull.py` (sdmxlib's byte-faithful download, where it lives),
+  `pull.py` (sdmxlib's byte-faithful download, where it lives; a registry
+  deployed to is pulled the same way, into `registry.<name>/`),
   `holdings.py` (a pull read as one message), `rules.py` (sdmxlib's
   rule catalogue for the workbook, our own few rules, sdmxlib's target), `assess.py`
-  (`sl.migration.plan` as the workbook's findings),
+  (`sl.migration.plan` as the workbook's findings, given what a registry
+  holds when assessed `--against` it),
   `assessment.py` (findings: automatic / decision / other, per source),
   `answers.py` (a source's answers; `answers-<source>.toml`, the file
   that keeps them for review; `answers-catalogue.toml`, answered once for
