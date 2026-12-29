@@ -206,9 +206,30 @@ def load_pull(directory: Path) -> Pull:
     """
     try:
         manifest = _PULL.decode((directory / PULL).read_bytes())
+    except (OSError, msgspec.DecodeError) as err:
+        msg = f"{directory}: not a pull ({PULL} readable): {err}"
+        raise PullError(msg) from err
+    downloads = checked_downloads(directory)
+    return Pull(directory, manifest, downloads)
+
+
+def checked_downloads(directory: Path) -> tuple[Download, ...]:
+    """The records sdmxlib wrote of a copy (`downloads.json`), each file checked against the digest it recorded.
+
+    Args:
+        directory: A directory `download_all_structures` wrote.
+
+    Returns:
+        The records.
+
+    Raises:
+        PullError: When the records are missing or malformed, or a file is
+            missing or no longer matches its digest.
+    """
+    try:
         downloads = _DOWNLOADS.decode((directory / DOWNLOADS).read_bytes())
     except (OSError, msgspec.DecodeError) as err:
-        msg = f"{directory}: not a pull ({PULL} and {DOWNLOADS} readable): {err}"
+        msg = f"{directory}: {DOWNLOADS} is not readable: {err}"
         raise PullError(msg) from err
     for download in downloads:
         if download.path is None:
@@ -222,7 +243,7 @@ def load_pull(directory: Path) -> Pull:
         if digest != download.sha256:
             msg = f"{path}: does not match the digest the pull recorded"
             raise PullError(msg)
-    return Pull(directory, manifest, downloads)
+    return downloads
 
 
 def latest_pull(root: Path, source: str) -> Pull:

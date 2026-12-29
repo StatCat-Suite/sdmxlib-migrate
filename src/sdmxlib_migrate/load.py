@@ -159,6 +159,8 @@ class Sending:
     granularity: Granularity = "artefact"
     """How it is sent: under append, FMR 12.5.0 refuses a second stable version of an artefact sent after the
     first, and accepts both in one message (sdmxlib#673, #677)."""
+    replace: tuple[str, ...] = ()
+    """The URNs an append sends under replace, as answered (`fmr.held-version`, `Applied.replaces`)."""
 
 
 def _loaded(
@@ -230,11 +232,16 @@ def load(
     only = None if sending is None else sending.only
     granularity: Granularity = "artefact" if sending is None else sending.granularity
     action = fmr.write.action
+    replace = () if sending is None else sending.replace
     predictions = migration.applied.expected_for(
-        action=action, held=() if sending is None else sending.held, only=only, granularity=granularity
+        action=action,
+        held=() if sending is None else sending.held,
+        only=only,
+        granularity=granularity,
+        replace=replace,
     )
     submitted = fmr.registry.submit(
-        migration.message, target=migration.target, action=action, only=only, granularity=granularity
+        migration.message, target=migration.target, action=action, only=only, granularity=granularity, replace=replace
     )
     results = {result.urn: result for result in submitted.results}
     sent = {str(artefact.urn): artefact for artefact in migration.message.all_artefacts()}

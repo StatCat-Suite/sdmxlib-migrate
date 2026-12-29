@@ -130,6 +130,8 @@ class Connection:
     """FMR's release, from its product info."""
     write: Write
     """How it may be written to (`write`)."""
+    url: str = ""
+    """FMR's root, as the sources file gives it, for reports."""
 
     def __enter__(self) -> Self:
         """Open the client.
@@ -174,7 +176,7 @@ def connect(
         timeout=timeout,
         transport=transport,
     )
-    return Connection(registry, version, write(fmr))
+    return Connection(registry, version, write(fmr), fmr.url)
 
 
 def require_local(fmr: Fmr) -> None:

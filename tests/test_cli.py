@@ -15,7 +15,7 @@ _SDMXLIB = sdmxlib_version()
 _RUN_1 = f"fixture@20261125T120000Z~sdmxlib-{_SDMXLIB}~fmr-12.5.0"
 _RUN_2 = f"fixture@20261126T000000Z~sdmxlib-{_SDMXLIB}~fmr-12.5.0"
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("directories")]
 
 runner = CliRunner()
 
@@ -64,7 +64,7 @@ def test_an_unknown_source_is_refused(tmp_path: Path) -> None:
 def test_assess_writes_a_workbook_and_summary_per_source(tmp_path: Path) -> None:
     _ = pull_fixture(tmp_path / "pulls")
     config = _fixture_config(tmp_path)
-    args = ["assess", "-c", str(config), "--pulls", str(tmp_path / "pulls"), "--out", str(tmp_path / "out")]
+    args = ["assess", "-c", str(config), "--pulls", str(tmp_path / "pulls")]
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     run = tmp_path / "out" / _RUN_1
@@ -89,7 +89,7 @@ def test_answers_carry_into_a_new_runs_workbook_with_from(tmp_path: Path) -> Non
     config = _fixture_config(tmp_path)
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
-    base = ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(tmp_path / "out")]
+    base = ["assess", "-c", str(config), "--pulls", str(pulls)]
     assert runner.invoke(app, base).exit_code == 0
     first = tmp_path / "out" / _RUN_1
     fill(
@@ -123,7 +123,7 @@ def test_an_answered_workbook_applies_end_to_end(tmp_path: Path) -> None:
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     out = tmp_path / "out"
-    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]).exit_code == 0
+    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls)]).exit_code == 0
     book = out / _RUN_1 / "decisions-fixture.xlsx"
     answered = (
         "version.non-final",
@@ -154,7 +154,7 @@ def test_apply_refuses_open_questions_naming_each(tmp_path: Path) -> None:
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     out = tmp_path / "out"
-    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]).exit_code == 0
+    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls)]).exit_code == 0
     book = out / _RUN_1 / "decisions-fixture.xlsx"
     result = runner.invoke(app, ["apply", str(book), "-c", str(config), "--pulls", str(pulls), "--out", str(tmp_path)])
     assert result.exit_code == 2
@@ -166,7 +166,7 @@ def test_apply_refuses_a_workbook_from_another_sdmxlib(tmp_path: Path, monkeypat
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     out = tmp_path / "out"
-    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]).exit_code == 0
+    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls)]).exit_code == 0
     book = out / _RUN_1 / "decisions-fixture.xlsx"
     monkeypatch.setattr(cli, "sdmxlib_version", lambda: "9.9.9")
     result = runner.invoke(app, ["apply", str(book), "-c", str(config), "--pulls", str(pulls)])
@@ -179,7 +179,7 @@ def test_apply_refuses_a_workbook_answered_for_another_target(tmp_path: Path) ->
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     out = tmp_path / "out"
-    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]).exit_code == 0
+    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls)]).exit_code == 0
     book = out / _RUN_1 / "decisions-fixture.xlsx"
     _ = config.write_text('[target]\nkind = "sdmx"\n' + config.read_text(encoding="utf-8"), encoding="utf-8")
     result = runner.invoke(app, ["apply", str(book), "-c", str(config), "--pulls", str(pulls)])
@@ -202,7 +202,7 @@ def test_from_finds_each_sources_latest_run_under_a_directory_of_runs(tmp_path: 
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     out = tmp_path / "out"
-    base = ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]
+    base = ["assess", "-c", str(config), "--pulls", str(pulls)]
     assert runner.invoke(app, base).exit_code == 0
     first = out / _RUN_1 / "decisions-fixture.xlsx"
     fill(
@@ -233,7 +233,7 @@ def _answered_workbook(tmp_path: Path) -> tuple[Path, Path, Path]:
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     out = tmp_path / "out"
-    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls), "--out", str(out)]).exit_code == 0
+    assert runner.invoke(app, ["assess", "-c", str(config), "--pulls", str(pulls)]).exit_code == 0
     book = out / _RUN_1 / "decisions-fixture.xlsx"
     for policy in (
         "version.non-final",
@@ -270,11 +270,11 @@ def test_assess_carries_from_an_answers_file_and_refuses_one_its_workbook_contra
     kept.mkdir()
     _ = (kept / "answers-fixture.toml").write_bytes(book.with_name("answers-fixture.toml").read_bytes())
     _ = pull_fixture(pulls, when=datetime(2026, 11, 26, tzinfo=UTC))
-    again = [*base, "--out", str(tmp_path / "again"), "--from"]
+    again = [*base, "--from"]
     carried = runner.invoke(app, ["assess", *again, str(kept)])
     assert carried.exit_code == 0, carried.output
     assert "answers carried from" in carried.output
-    renewed = tmp_path / "again" / _RUN_2 / "decisions-fixture.xlsx"
+    renewed = tmp_path / "out" / _RUN_2 / "decisions-fixture.xlsx"
     assert cell(renewed, "Policies", "fixture:version.external:policy", "Choice") == "leave"
     # Both beside each other and answering differently: neither is taken over the other.
     fill(book, "Policies", "fixture:version.external:policy", Choice="")
@@ -300,7 +300,7 @@ def test_a_catalogue_beside_the_sources_file_answers_every_source(tmp_path: Path
     pulls = tmp_path / "pulls"
     _ = pull_fixture(pulls)
     base = ["-c", str(config), "--pulls", str(pulls)]
-    assert runner.invoke(app, ["assess", *base, "--out", str(tmp_path / "out")]).exit_code == 0
+    assert runner.invoke(app, ["assess", *base]).exit_code == 0
     book = tmp_path / "out" / _RUN_1 / "decisions-fixture.xlsx"
     assert cell(book, "Policies", "fixture:version.external:policy", "Decided by") == "board"
     applied = runner.invoke(app, ["apply", str(book), *base, "--out", str(tmp_path / "applied")])

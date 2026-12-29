@@ -5,7 +5,7 @@ import msgspec
 import pytest
 
 from sdmxlib_migrate.answers import open_questions
-from sdmxlib_migrate.assess import Subject, assess, run_id, summarise
+from sdmxlib_migrate.assess import RunIdError, Subject, assess, parse_run_id, run_id, summarise
 from sdmxlib_migrate.assessment import Assessment, Status
 from sdmxlib_migrate.config import FmrTarget, SdmxTarget
 from sdmxlib_migrate.holdings import Holdings, read_holdings
@@ -154,3 +154,13 @@ def test_one_run_has_one_target(holdings: Holdings) -> None:
     subjects = [Subject(SOURCE, holdings, NAMES), Subject(SOURCE, holdings, NAMES, SdmxTarget())]
     with pytest.raises(ValueError, match="one target"):
         _ = assess(subjects, sdmxlib="0.93.0", now=lambda: NOW)
+
+
+def test_a_run_id_names_the_registry_copy_it_is_planned_against() -> None:
+    run = "a@20261125T120000Z+b@20261126T120000Z~sdmxlib-0.107.0~fmr-12.5.0~against-dev@20261229T150000Z"
+    parts = parse_run_id(run)
+    assert parts.pulls == (("a", "20261125T120000Z"), ("b", "20261126T120000Z"))
+    assert (parts.sdmxlib, parts.target, parts.against) == ("0.107.0", "fmr-12.5.0", ("dev", "20261229T150000Z"))
+    assert parse_run_id("a@1~sdmxlib-0.107.0~fmr-12.5.0").against is None
+    with pytest.raises(RunIdError):
+        _ = parse_run_id("a@1~sdmxlib-0.107.0~fmr-12.5.0~against-dev")

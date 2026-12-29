@@ -7,10 +7,11 @@ adds there: failed pulls, read refusals, and, where the source's profile
 asks (`profiles`), the annotations in use.
 
 The run's id names exactly what it was computed from (each source's pull,
-sdmxlib's version and the target), so assessing the same pulls with the same
-sdmxlib for the same target gives the same run, and a workbook answered
-against it stays valid. Anything new is a new run, and answers come across
-with `--from`.
+sdmxlib's version, the target, and the copy of the registry it was planned
+against, if any: `held`), so assessing the same pulls with the same sdmxlib
+for the same target gives the same run, and a workbook answered against it
+stays valid. Anything new is a new run, and answers come across with
+`--from`.
 """
 
 import importlib.metadata
@@ -25,6 +26,7 @@ from attrs import frozen
 
 from sdmxlib_migrate.assessment import Assessment, Change, Kind, Option, Other, Policy, Question, Run, Status
 from sdmxlib_migrate.config import FmrTarget, Source, Target
+from sdmxlib_migrate.held import Held
 from sdmxlib_migrate.holdings import Holdings
 from sdmxlib_migrate.profiles import conventions
 from sdmxlib_migrate.rules import (
@@ -54,38 +56,58 @@ def sdmxlib_version() -> str:
 DEFAULT_TARGET: Target = FmrTarget()
 
 
-def run_id(holdings: Sequence[Holdings], sdmxlib: str, target: Target) -> str:
-    """The id of a run over these pulls with this sdmxlib, for this target.
+def run_id(holdings: Sequence[Holdings], sdmxlib: str, target: Target, against: Held | None = None) -> str:
+    """The id of a run over these pulls with this sdmxlib, for this target, against what a registry holds.
 
     Args:
         holdings: Each source's holdings.
         sdmxlib: sdmxlib's version.
         target: What the run migrates to.
+        against: The copy of the registry the run is planned against, if any.
 
     Returns:
-        `source@pull+source@pull~sdmxlib-X.Y.Z~fmr-12.5.0`.
+        `source@pull+source@pull~sdmxlib-X.Y.Z~fmr-12.5.0`, then
+        `~against-<registry>@<copy>` for a run planned against a registry.
     """
-    return "+".join(f"{h.source}@{h.pull.id}" for h in holdings) + f"~sdmxlib-{sdmxlib}~{target.label}"
+    pulls = "+".join(f"{h.source}@{h.pull.id}" for h in holdings)
+    suffix = "" if against is None else f"{_AGAINST}{against.registry}@{against.id}"
+    return f"{pulls}~sdmxlib-{sdmxlib}~{target.label}{suffix}"
+
+
+_AGAINST = "~against-"
 
 
 class RunIdError(ValueError):
     """A run id that `run_id` did not write."""
 
 
-def parse_run_id(run: str) -> tuple[tuple[tuple[str, str], ...], str, str]:
-    """The pulls, sdmxlib version and target a run was computed from.
+@frozen
+class RunParts:
+    """What a run id names (`run_id`)."""
+
+    pulls: tuple[tuple[str, str], ...]
+    """Each `(source, pull)`, in the run's order."""
+    sdmxlib: str
+    target: str
+    """The target's label (`config.FmrTarget.label`)."""
+    against: tuple[str, str] | None = None
+    """The registry and the copy of it the run is planned against (`held`), if any."""
+
+
+def parse_run_id(run: str) -> RunParts:
+    """The pulls, sdmxlib version, target and registry copy a run was computed from.
 
     Args:
-        run: A run id, `source@pull+source@pull~sdmxlib-X.Y.Z~fmr-12.5.0`.
+        run: A run id, as `run_id` writes it.
 
     Returns:
-        Each `(source, pull)` in the run's order, sdmxlib's version, and the
-        target's label (`config.FmrTarget.label`).
+        Its parts.
 
     Raises:
         RunIdError: When the id is not one `run_id` writes.
     """
-    pulls, _, rest = run.partition("~sdmxlib-")
+    head, _, copy = run.partition(_AGAINST)
+    pulls, _, rest = head.partition("~sdmxlib-")
     version, _, target = rest.partition("~")
     pairs: list[tuple[str, str]] = []
     for part in pulls.split("+"):
@@ -94,10 +116,12 @@ def parse_run_id(run: str) -> tuple[tuple[tuple[str, str], ...], str, str]:
             pairs = []
             break
         pairs.append((source, pull))
-    if version == "" or target == "" or len(pairs) == 0:
+    registry, at, copied = copy.partition("@")
+    malformed_copy = copy != "" and (at == "" or registry == "" or copied == "")
+    if version == "" or target == "" or "~" in target or len(pairs) == 0 or malformed_copy:
         msg = f"{run!r} is not a run id"
         raise RunIdError(msg)
-    return tuple(pairs), version, target
+    return RunParts(tuple(pairs), version, target, None if copy == "" else (registry, copied))
 
 
 @frozen
@@ -110,6 +134,9 @@ class Subject:
     """Names for the sub-agencies and schemes the plan declares (agencies.toml)."""
     target: Target = DEFAULT_TARGET
     """What it migrates to (sources.toml)."""
+    held: Held | None = None
+    """What the registry it is planned against holds (`assess --against`); None plans for a registry holding
+    nothing."""
 
 
 def plan(
@@ -138,6 +165,7 @@ def plan(
         annotation_refs=conventions(subject.source.profile).annotation_refs,
         agency_names=subject.agency_names,
         unnamed=unnamed,
+        held=() if subject.held is None else subject.held.artefacts,
     )
 
 
@@ -284,13 +312,19 @@ def assess(
         The assessment.
 
     Raises:
-        ValueError: When the sources migrate to different targets: a run has one.
+        ValueError: When the sources migrate to different targets, or are planned against different registry
+            copies: a run has one of each.
     """
     targets = {subject.target for subject in subjects}
     if len(targets) > 1:
         msg = f"one run has one target; these sources have {len(targets)}"
         raise ValueError(msg)
     (migrates_to,) = targets if len(targets) == 1 else {DEFAULT_TARGET}
+    copies = {None if subject.held is None else subject.held.directory for subject in subjects}
+    if len(copies) > 1:
+        msg = "one run is planned against one registry; these sources are planned against more"
+        raise ValueError(msg)
+    against = subjects[0].held if len(subjects) > 0 else None
     version = sdmxlib_version() if sdmxlib is None else sdmxlib
     found: list[Finding] = []
     entries: dict[str, sl.migration.RuleEntry] = {}
@@ -299,7 +333,7 @@ def assess(
         entries.update(catalogue(planned))
         found.extend(findings(subject, planned))
     run = Run(
-        id=run_id([subject.holdings for subject in subjects], version, migrates_to),
+        id=run_id([subject.holdings for subject in subjects], version, migrates_to, against),
         created=now(),
         sdmxlib=version,
         target=migrates_to.label,

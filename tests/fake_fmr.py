@@ -18,7 +18,9 @@
   declares. `shipped` is a fake holding that scheme, as every FMR does.
 - It does not check that an artefact's agency is declared.
 - It serves what it holds through SDMX REST 2.0, an id with lower-case
-  letters upper-cased, except an id in `unreadable`, which it answers 422.
+  letters upper-cased, except an id in `unreadable`, which it answers 422;
+  and, asked for every artefact of a resource (`*/*/*`, as
+  `download_all_structures` asks), all it holds of that class, or 404.
 """
 
 import re
@@ -114,18 +116,27 @@ class FakeFmr:
         if request.url.path == "/ws/fusion/info/product":
             return httpx2.Response(200, json={"Version": "12.5.0"})
         parts = request.url.path.split("/")
-        _, agency, id, version = parts[parts.index("structure") + 1 :]
+        resource, agency, id, version = parts[parts.index("structure") + 1 :]
+        if (agency, id, version) == ("*", "*", "*"):
+            return self._every(resource)
         if id.upper() in self.unreadable:
             return httpx2.Response(422)
         found = self.held.get((agency, id.upper(), version))
         if found is None:
             return httpx2.Response(404)
-        original, body = found
-        # FMR renames the artefact, not the text that happens to contain its id.
-        renamed = re.sub(
-            rf'(id="|:){re.escape(original)}([("])'.encode(), rf"\g<1>{original.upper()}\g<2>".encode(), body
-        )
-        return httpx2.Response(200, content=renamed, headers={"content-type": ML30})
+        return httpx2.Response(200, content=_renamed(*found), headers={"content-type": ML30})
+
+    def _every(self, resource: str) -> httpx2.Response:
+        # Everything it holds of one resource's class, in one message.
+        artefacts: list[sl.MaintainableArtefact] = []
+        for found in self.held.values():
+            message = sl.read(_renamed(*found))
+            assert isinstance(message, sl.StructureMessage)
+            artefacts.extend(a for a in message.all_artefacts() if a.urn.artefact_class.lower() == resource)
+        if len(artefacts) == 0:
+            return httpx2.Response(404)
+        body = sl.to_xml(sl.StructureMessage.containing(*artefacts), version="3.0", validate=False)
+        return httpx2.Response(200, content=body, headers={"content-type": ML30})
 
     def _codes_removed(self, codelist: sl.Codelist) -> str | None:
         # The version FMR would expect, when this one removes codes from the final version before it.
@@ -220,6 +231,11 @@ class FakeFmr:
         # FMR's result names the URN it holds: the id upper-cased.
         held = urn.replace(f":{artefact.id}(", f":{artefact.id.upper()}(", 1)
         return httpx2.Response(200, content=registry_response(held, "Success"))
+
+
+def _renamed(original: str, body: bytes) -> bytes:
+    # FMR renames the artefact, not the text that happens to contain its id.
+    return re.sub(rf'(id="|:){re.escape(original)}([("])'.encode(), rf"\g<1>{original.upper()}\g<2>".encode(), body)
 
 
 def _replaced(artefact: sl.MaintainableArtefact, before: Mapping[Key, object]) -> str | None:

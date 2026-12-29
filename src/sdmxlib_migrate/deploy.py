@@ -19,8 +19,17 @@ scheme the FMR holds without every agency the migration declares, one that
   it would load against content it was not made for, and which is right is
   a person's call.
 
+Under append FMR refuses every version of an artefact it holds at a stable
+version. A run planned against the registry (`assess --against`) asks about
+each such version (`fmr.held-version`); one answered `replace` is sent under
+`replace` (`Applied.replaces`, `DryRun.replaced`), which adds it beside the
+versions the FMR holds and changes none of them. Nothing the FMR holds is
+sent under `replace`: what is held is identical, adds agencies, or stops the
+deploy.
+
 The dry run also says what sdmxlib expects FMR to refuse of what would be
-sent (`Applied.expected_for`), from the artefacts the FMR was found to hold.
+sent (`Applied.expected_for`), from the artefacts the FMR was found to hold
+and, for a run planned against it, everything it holds now.
 Added to, the load is predicted sent one POST per artefact and as one
 message, and is sent the way sdmxlib expects more of it accepted (`Sending`):
 FMR refuses a second stable version of an artefact sent after the first,
@@ -31,7 +40,6 @@ of it is refused.
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from enum import StrEnum
-from typing import Literal
 
 import msgspec
 import sdmxlib as sl
@@ -86,6 +94,12 @@ class DryRun(msgspec.Struct, frozen=True, kw_only=True):
     """What sdmxlib expects FMR to refuse of what deploying sends, each with why."""
     granularity: Granularity = "artefact"
     """How deploying sends it: as one message where sdmxlib expects more of it accepted that way."""
+    replaced: tuple[str, ...] = ()
+    """What deploying sends under replace to an FMR only added to: each new version answered so
+    (`fmr.held-version`)."""
+    forgone: int = 0
+    """How many more artefacts sdmxlib expects accepted sent as one message, without replace: replace sends one
+    artefact at a time, and so refuses the second stable version of an artefact the load adds."""
 
     @property
     def conflicts(self) -> tuple[Looked, ...]:
@@ -161,7 +175,13 @@ def _stand(found: _Found, expected: sl.migration.Expected | None, written: sl.Ma
     return Looked(urn=urn, standing=standing, held_urn=moved, differences=differences)
 
 
-def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tuple[DryRun, Sending]:
+def dry_run(
+    migration: Migration,
+    fmr: Connection,
+    *,
+    to: str,
+    held: Sequence[sl.MaintainableArtefact] = (),
+) -> tuple[DryRun, Sending]:
     """Look up every migrated artefact in an FMR, writing nothing.
 
     What the FMR holds is compared with what sdmxlib expects it to hold
@@ -172,17 +192,20 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tupl
         migration: What `migrate` made.
         fmr: The FMR (`fmr.connect`), open.
         to: Its name in the sources file.
-        url: Its root, for the report.
+        held: Everything the FMR holds, as copied just now (`held.copy_held`),
+            for a run planned against it; the predictions take it with what
+            is found.
 
     Returns:
         Where each artefact stands; and the load to make of it
-        (`load.Sending`): what to send, and the artefacts the FMR holds, as
-        it serves them, which the load's predictions depend on: replaced
-        in, FMR keeps the agencies its SDMX:AGENCIES declares.
+        (`load.Sending`): what to send, what of it goes under replace, and
+        the artefacts the FMR holds, as it serves them, which the load's
+        predictions depend on: replaced in, FMR keeps the agencies its
+        SDMX:AGENCIES declares.
     """
     action = fmr.write.action
     found = [_find(artefact, migration, fmr.registry) for artefact in migration.message.all_artefacts()]
-    holds = [one.held for one in found if one.held is not None]
+    holds = _holds([one.held for one in found if one.held is not None], held)
     whole = migration.applied.expected_for(action=action, held=holds)
     looked = [_stand(one, whole.get(urn := str(one.artefact.urn)), migration.applied.written(urn)) for one in found]
     report = migration.report
@@ -190,44 +213,76 @@ def dry_run(migration: Migration, fmr: Connection, *, to: str, url: str) -> tupl
         run=report.run,
         source=report.source,
         to=to,
-        url=url,
+        url=fmr.url,
         fmr=fmr.version,
         write=fmr.write,
         artefacts=tuple(looked),
     )
-    granularity, predictions = _granularity(migration, action=action, held=holds, only=dry.sends, write=fmr.write)
+    sends = set(dry.sends)
+    replace = () if fmr.write is Write.REPLACE else tuple(u for u in migration.applied.replaces if u in sends)
+    granularity, predictions, forgone = _granularity(
+        migration, held=holds, only=dry.sends, write=fmr.write, replace=replace
+    )
     refused = {
         urn: "" if expected.reason is None else expected.reason
         for urn, expected in predictions.items()
         if expected.verdict == Prediction.REFUSED
     }
     only = None if fmr.write is Write.REPLACE else dry.sends
-    return msgspec.structs.replace(dry, refused=refused, granularity=granularity), Sending(
-        only, tuple(holds), granularity
-    )
+    dry = msgspec.structs.replace(dry, refused=refused, granularity=granularity, replaced=replace, forgone=forgone)
+    return dry, Sending(only, tuple(holds), granularity, replace)
+
+
+def _holds(
+    found: Sequence[sl.MaintainableArtefact], held: Sequence[sl.MaintainableArtefact]
+) -> list[sl.MaintainableArtefact]:
+    # What the FMR holds, for the predictions: each artefact found, and every other one the copy holds.
+    seen = {str(artefact.urn) for artefact in found}
+    return [*found, *(artefact for artefact in held if str(artefact.urn) not in seen)]
 
 
 def _granularity(
     migration: Migration,
     *,
-    action: Literal["replace", "append"],
     held: Sequence[sl.MaintainableArtefact],
     only: tuple[str, ...],
     write: Write,
-) -> tuple[Granularity, dict[str, sl.migration.Expected]]:
-    # How to send a load, and its predictions sent so: replaced in, one POST per artefact; added to, as one
-    # message only where sdmxlib expects more of it accepted that way.
-    each = migration.applied.expected_for(action=action, held=held, only=only)
+    replace: tuple[str, ...],
+) -> tuple[Granularity, dict[str, sl.migration.Expected], int]:
+    # How to send a load, its predictions sent so, and how many more one message without replace would take.
+    # Replaced in, one POST per artefact; added to, as one message only where sdmxlib expects more of it
+    # accepted that way. What goes under replace goes one at a time, each under its own action, as answered.
+    action = write.action
+    each = migration.applied.expected_for(action=action, held=held, only=only, replace=replace)
     if write is Write.REPLACE:
-        return "artefact", each
+        return "artefact", each, 0
     whole = migration.applied.expected_for(action=action, held=held, only=only, granularity="message")
+    if len(replace) > 0:
+        return "artefact", each, max(0, _accepted(whole) - _accepted(each))
     if _accepted(whole) > _accepted(each):
-        return "message", whole
-    return "artefact", each
+        return "message", whole, 0
+    return "artefact", each, 0
 
 
 def _accepted(predictions: Mapping[str, sl.migration.Expected]) -> int:
     return sum(1 for expected in predictions.values() if expected.verdict == Prediction.ACCEPTED)
+
+
+def _replaced_lines(dry: DryRun) -> Iterator[str]:
+    # What goes under replace, and what sending it so costs.
+    if len(dry.replaced) == 0:
+        return
+    named = ", ".join(urn.split("=", 1)[1] for urn in dry.replaced)
+    yield (
+        f"  sends {len(dry.replaced)} new versions under replace, as answered (fmr.held-version), "
+        f"beside the versions {dry.to} holds: {named}"
+    )[:400]
+    if dry.forgone > 0:
+        yield (
+            f"  replace sends one artefact at a time: sent as one message without it, sdmxlib expects "
+            f"{dry.forgone} more accepted (the second stable version of what this load adds, and what "
+            "references it); answering those versions omit sends it so"
+        )
 
 
 def dry_run_lines(dry: DryRun) -> Iterator[str]:
@@ -259,6 +314,7 @@ def dry_run_lines(dry: DryRun) -> Iterator[str]:
         yield f"  deploying adds: sends the {new} new{agencies}, and replaces nothing {dry.to} holds"
         if dry.granularity == "message":
             yield "  sends it as one message: sdmxlib expects more of it accepted so than one artefact at a time"
+        yield from _replaced_lines(dry)
     if len(dry.refused) > 0:
         yield f"  sdmxlib expects FMR to refuse {len(dry.refused)} of what is sent:"
         for urn, reason in list(dry.refused.items())[:5]:

@@ -6,7 +6,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Never
 
+import attrs
 import msgspec
+import sdmxlib as sl
 import typer
 
 from sdmxlib_migrate.answers import (
@@ -26,7 +28,7 @@ from sdmxlib_migrate.answers import (
 )
 from sdmxlib_migrate.apply import ApplyError, Migration, migrate, recommended, write_migration
 from sdmxlib_migrate.apply import report_lines as apply_lines
-from sdmxlib_migrate.assess import RunIdError, Subject, parse_run_id, sdmxlib_version, summarise
+from sdmxlib_migrate.assess import RunIdError, RunParts, Subject, parse_run_id, sdmxlib_version, summarise
 from sdmxlib_migrate.assess import assess as assess_subjects
 from sdmxlib_migrate.assessment import Assessment
 from sdmxlib_migrate.catalogue import ConflictError, Member, blocking, catalogue_report, catalogue_text
@@ -42,8 +44,9 @@ from sdmxlib_migrate.config import (
     load_agency_names,
     load_config,
 )
-from sdmxlib_migrate.deploy import dry_run, dry_run_lines
+from sdmxlib_migrate.deploy import DryRun, dry_run, dry_run_lines
 from sdmxlib_migrate.fmr import Connection, FmrError, FmrUnavailableError, connect, product_info, require_local
+from sdmxlib_migrate.held import Held, HeldError, changed, copy_held, identity, load_held, versions
 from sdmxlib_migrate.holdings import Holdings, HoldingsError, read_holdings
 from sdmxlib_migrate.load import LoadReport, load, report_lines
 from sdmxlib_migrate.profiles import conventions
@@ -71,6 +74,8 @@ DEFAULT_CONFIG = Path("sources.toml")
 AGENCIES = "agencies.toml"
 DEFAULT_PULLS = Path("data/raw")
 DEFAULT_DEPLOYS = Path("data/deploy")
+DEFAULT_HELD = Path("data/held")
+DEFAULT_ASSESS = Path("data/assess")
 
 #: sdmxlib's rule for an agency it cannot declare without a name.
 _UNNAMED = "agency.unnamed"
@@ -286,7 +291,6 @@ def assess_command(
         Path, typer.Option("--config", "-c", envvar="SDMXLIB_MIGRATE_CONFIG", help="The sources file.")
     ] = DEFAULT_CONFIG,
     pulls: Annotated[Path, typer.Option("--pulls", help="Where pulls are kept.")] = DEFAULT_PULLS,
-    out: Annotated[Path, typer.Option("--out", help="Where each run's workbooks go.")] = Path("data/assess"),
     previous: Annotated[
         Path | None,
         typer.Option(
@@ -294,13 +298,45 @@ def assess_command(
             help="A directory holding a workbook or answers file, or a directory of runs, to carry answers from.",
         ),
     ] = None,
+    against: Annotated[
+        str | None,
+        typer.Option(
+            "--against",
+            help="A registry under [registries] to plan against: what it holds is copied, and sdmxlib asks about "
+            "each new version of what it holds (fmr.held-version).",
+        ),
+    ] = None,
 ) -> None:
-    """Plan each source's latest pull with sdmxlib, as its own run, into one decisions workbook per source."""
+    """Plan each source's latest pull with sdmxlib, as its own run, into one decisions workbook per source.
+
+    Each run goes in data/assess. With --against, each is planned against
+    what that registry holds now, copied into data/held: the plan a deploy
+    to it makes again.
+    """
     parsed = _config(config)
     names = _names(config)
     catalogue = _catalogue(config)
-    for source in _selected(parsed, sources):
-        _assess_one(_latest(source, parsed, names, pulls), out, previous, catalogue)
+    selected = _selected(parsed, sources)
+    copy = None if against is None else _copy(parsed, against, selected)
+    for source in selected:
+        subject = attrs.evolve(_latest(source, parsed, names, pulls), held=copy)
+        _assess_one(subject, DEFAULT_ASSESS, previous, catalogue)
+
+
+def _copy(parsed: Config, name: str, receiving: Sequence[Source] = ()) -> Held:
+    # A copy of everything a registry only added to holds, made now.
+    if name == LOCAL:
+        _fail(FmrError(f"{LOCAL} is replaced in, so nothing is planned against what it holds"), EXIT_BAD_INPUT)
+    fmr = _registry(parsed, name)
+    if len(refused := [s.id for s in receiving if not fmr.receives(s.id)]) > 0:
+        _fail(FmrError(f"{name} does not receive {', '.join(refused)}"), EXIT_BAD_INPUT)
+    with _connect(fmr, _fmr_release(parsed)) as connection:
+        try:
+            copy = copy_held(connection.registry, name, fmr.url, DEFAULT_HELD)
+        except HeldError as err:
+            _fail(err, EXIT_FAILED)
+    typer.echo(f"{name}: {len(copy.artefacts)} artefacts held, copied to {copy.directory}")
+    return copy
 
 
 @app.command("catalogue")
@@ -397,16 +433,32 @@ def _unnamed(assessment: Assessment, source: str) -> set[str]:
     return named
 
 
+def _run(meta: Meta) -> RunParts:
+    try:
+        return parse_run_id(meta.run)
+    except RunIdError as err:
+        _fail(err, EXIT_BAD_INPUT)
+
+
+def _held_copy(parts: RunParts) -> Held | None:
+    # The copy of the registry a run was planned against, as it was copied.
+    if parts.against is None:
+        return None
+    registry, copied = parts.against
+    try:
+        return load_held(DEFAULT_HELD / registry / copied)
+    except HeldError as err:
+        _fail(err, EXIT_BAD_INPUT)
+
+
 def _answered(path: Path, config: Path, pulls: Path) -> tuple[Meta, Subject, Assessment, Answers]:
-    # The answers name their run, the run its pulls and sdmxlib; all must still be there.
+    # The answers name their run, the run its pulls, sdmxlib and any registry copy; all must still be there.
     # What the source does not answer itself, it inherits from the catalogue.
     parsed = _config(config)
     names = _names(config)
     meta = _answered_meta(path)
-    try:
-        run_pulls, version, target = parse_run_id(meta.run)
-    except RunIdError as err:
-        _fail(err, EXIT_BAD_INPUT)
+    parts = _run(meta)
+    run_pulls, version, target = parts.pulls, parts.sdmxlib, parts.target
     if version != sdmxlib_version():
         problem = (
             f"{path} was answered against sdmxlib {version}; this is {sdmxlib_version()}. "
@@ -424,7 +476,8 @@ def _answered(path: Path, config: Path, pulls: Path) -> tuple[Meta, Subject, Ass
         pulled = [load_pull(pulls / source / pull) for source, pull in run_pulls]
     except PullError as err:
         _fail(err, EXIT_BAD_INPUT)
-    subjects = [Subject(s, _holdings(p), names, parsed.target) for s, p in zip(sources, pulled, strict=True)]
+    copy = _held_copy(parts)
+    subjects = [Subject(s, _holdings(p), names, parsed.target, copy) for s, p in zip(sources, pulled, strict=True)]
     assessment = assess_subjects(subjects)
     subject = next((s for s in subjects if s.source.id == meta.source), None)
     if subject is None:
@@ -551,34 +604,26 @@ def deploy_command(
     """Deploy a source's answers to an FMR: a dry run first, then, confirmed, the load and its read-back.
 
     A local FMR is replaced in. Any other is only added to: what it does not
-    hold, and nothing it holds is replaced.
+    hold, and nothing it holds changes. A run planned against it (assess
+    --against) sends each new version answered replace (fmr.held-version)
+    under replace, beside the versions it holds, and stops if what it holds
+    has changed since.
     """
     parsed = _config(config)
     fmr = _registry(parsed, to)
-    release = _fmr_release(parsed)
-    meta = _answered_meta(answered)
-    if not fmr.receives(meta.source):
-        receives = [] if fmr.sources is None else list(fmr.sources)
-        _fail(FmrError(f"{to} does not receive {meta.source}: its sources are {receives}"), EXIT_BAD_INPUT)
-    if confirm is not None and confirm != to:
-        _fail(FmrError(f"--confirm {confirm!r} is not --to {to!r}"), EXIT_BAD_INPUT)
+    parts = _deployable(fmr, to, answered, confirm)
     meta, migration = _migration(answered, config, pulls)
     directory = DEFAULT_DEPLOYS / meta.run / meta.source / to
     directory.mkdir(parents=True, exist_ok=True)
-    with _connect(fmr, release) as connection:
-        dry, sending = dry_run(migration, connection, to=to, url=fmr.url)
+    with _connect(fmr, _fmr_release(parsed)) as connection:
+        now = _unchanged(_held_copy(parts), migration, connection, directory)
+        dry, sending = dry_run(migration, connection, to=to, held=() if now is None else now.artefacts)
         path = directory / "dry-run.json"
         _ = path.write_bytes(msgspec.json.format(msgspec.json.encode(dry)))
         for line in dry_run_lines(dry):
             typer.echo(line)
         typer.echo(f"  {path}")
-        if len(conflicts := dry.conflicts) > 0:
-            named = ", ".join(a.urn.split("=", 1)[1] for a in conflicts)
-            msg = (
-                f"{to} holds {len(conflicts)} of these artefacts with other content, and nothing chooses between "
-                f"them: settle each where it is maintained, then deploy again; nothing was sent ({named[:2000]})"
-            )
-            _fail(ConflictError(msg), EXIT_FAILED)
+        _stop_on_conflicts(dry, to)
         if len(dry.sends) == 0:
             typer.echo(f"Nothing to send: {to} holds every artefact.")
             return
@@ -587,6 +632,63 @@ def deploy_command(
             return
         report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), sending=sending)
     _write_load(report, directory)
+
+
+def _deployable(fmr: Fmr, to: str, answered: Path, confirm: str | None) -> RunParts:
+    # The run an answered file names, when it may go to `to`: the FMR receives its source, --confirm names it,
+    # and a run planned against a registry goes to that registry.
+    meta = _answered_meta(answered)
+    if not fmr.receives(meta.source):
+        receives = [] if fmr.sources is None else list(fmr.sources)
+        _fail(FmrError(f"{to} does not receive {meta.source}: its sources are {receives}"), EXIT_BAD_INPUT)
+    if confirm is not None and confirm != to:
+        _fail(FmrError(f"--confirm {confirm!r} is not --to {to!r}"), EXIT_BAD_INPUT)
+    parts = _run(meta)
+    if parts.against is not None and parts.against[0] != to:
+        problem = f"{answered} was planned against {parts.against[0]}; deploy it there, or assess --against {to}"
+        _fail(FmrError(problem), EXIT_BAD_INPUT)
+    return parts
+
+
+def _stop_on_conflicts(dry: DryRun, to: str) -> None:
+    # What an FMR only added to holds with other content stops the deploy: nothing chooses between them.
+    if len(conflicts := dry.conflicts) == 0:
+        return
+    named = ", ".join(a.urn.split("=", 1)[1] for a in conflicts)
+    msg = (
+        f"{to} holds {len(conflicts)} of these artefacts with other content, and nothing chooses between "
+        f"them: settle each where it is maintained, then deploy again; nothing was sent ({named[:2000]})"
+    )
+    _fail(ConflictError(msg), EXIT_FAILED)
+
+
+def _unchanged(planned: Held | None, migration: Migration, connection: Connection, deploy: Path) -> Held | None:
+    # What the registry a run was planned against holds now, copied beside the deploy's reports, when its
+    # versions of what is sent are still the ones planned against: a version gained or lost could change what
+    # the plan asks.
+    if planned is None:
+        return None
+    try:
+        now = copy_held(connection.registry, "held", planned.manifest.url, deploy)
+    except HeldError as err:
+        _fail(err, EXIT_FAILED)
+    sent = [identity(artefact.urn) for artefact in migration.message.all_artefacts()]
+    if len(moved := changed(versions(planned.artefacts), versions(now.artefacts), sent)) > 0:
+        named = "; ".join(
+            f"{agency}:{id} held at {_listed(then)}, now {_listed(held)}"
+            for (_, agency, id), (then, held) in list(moved.items())[:10]
+        )
+        problem = (
+            f"{planned.registry} holds other versions of {len(moved)} of these artefacts than when this was "
+            f"assessed: assess --against {planned.registry} again and carry the answers over (--from); "
+            f"nothing was sent ({named})"
+        )
+        _fail(ConflictError(problem), EXIT_FAILED)
+    return now
+
+
+def _listed(found: frozenset[str]) -> str:
+    return "none" if len(found) == 0 else ", ".join(sorted(found, key=sl.version_key))
 
 
 def _confirmed(to: str, sends: int, url: str) -> bool:

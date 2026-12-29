@@ -185,7 +185,7 @@ name to be typed (or `--confirm <name>`), loads, and reads back as `verify`
 does.
 
 The local FMR is replaced in. Any other FMR is only **added to**: only what
-it does not hold is sent, and nothing it holds is replaced; the load's
+it does not hold is sent, and nothing it holds changes; the load's
 report is of what was sent. If it holds any of the migration with other
 content (another source's version, or one changed there), the deploy stops
 after the dry run, naming each, and sends nothing: what references it would
@@ -203,6 +203,36 @@ is neither sent nor held. sdmxlib predicts these (`fmr.append-held`,
 sent. The dry run compares what the FMR holds with what sdmxlib expects it
 to hold when added to, so an agency scheme that keeps its own agencies is
 identical, not changed.
+
+### Planning against what a registry holds
+
+A registry that is only added to can never take, under append, a new
+version of anything it holds: not another source's version of a shared
+codelist, not next month's release. Under replace FMR adds a version it
+does not hold beside the ones it holds and changes none of them; a held
+stable version it refuses to modify even then. Whether to send one that
+way is the registry owner's call, so it is a question:
+
+```bash
+sdmxlib-migrate assess release-a --against staging   # copies what staging holds into data/held/staging/<when>/
+```
+
+The run is planned against that copy, and its id ends
+`~against-staging@<when>`. For each artefact the registry holds at another
+stable version, sdmxlib asks `fmr.held-version` (replace or omit, with no
+recommendation), and judges versions and agencies against what the
+registry holds (`fmr.lower-version`, `fmr.version-increment`). `apply` and
+`deploy` plan it again from the copy. `deploy` takes a run planned against
+a registry to that registry only; it copies the registry again first, and
+stops if it holds other versions of what is sent than when the run was
+assessed (assess again with `--from` to carry the answers). It sends each
+version answered `replace` under replace, one artefact at a time, and the
+rest as before; nothing it holds is sent under replace. Without
+`--against`, nothing is asked, and what sdmxlib predicts FMR refuses stays
+refused.
+
+Runs always go in `data/assess`, and copies of registries in `data/held`,
+as deploy reports go in `data/deploy`.
 
 ## Verifying sdmxlib against a local FMR
 
