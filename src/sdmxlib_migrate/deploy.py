@@ -305,11 +305,12 @@ def _way(
     # How to send a load: the way sdmxlib expects the most of it accepted.
     #
     # Replaced in, one POST per artefact. Added to, one POST per artefact under append, or as one message
-    # where more is accepted so. Assessed against this FMR (`answered` is not None), what is answered
-    # `replace` goes under replace, and so does each version append would refuse only because the FMR holds
-    # another version of its artefact by then, where more is accepted so. The plan asked about every version
-    # of an artefact the FMR held, and a deploy stops on one it has taken since (`DryRun.taken`), so those
-    # are versions of artefacts this migration brings: sent earlier in the load, or by a deploy before it.
+    # where more is accepted so: sdmxlib sends a later stable version of an artefact the load adds under
+    # replace itself, and one message also takes a later draft. Assessed against this FMR (`answered` is not
+    # None), what is answered `replace` goes under replace, and so does each version append would refuse
+    # only because the FMR holds another version of its artefact, where more is accepted so. The plan asked
+    # about every version of an artefact the FMR held, and a deploy stops on one it has taken since
+    # (`DryRun.taken`), so those are versions of artefacts an earlier deploy of this migration added.
     # Any of it under replace sends one POST per artefact: the action is each POST's.
     action, only = dry.write.action, dry.sends
 
@@ -393,6 +394,6 @@ def _sending_lines(dry: DryRun, standings: Mapping[Standing, int]) -> Iterator[s
         if dry.answered > 0:
             yield f"    {dry.answered} as answered (fmr.held-version): versions of artefacts {dry.to} holds"
         if len(dry.replace) > dry.answered:
-            yield f"    {len(dry.replace) - dry.answered} of artefacts this load sends more than one version of"
+            yield f"    {len(dry.replace) - dry.answered} of artefacts an earlier deploy of this run added"
         for urn in dry.replace[:5]:
             yield f"    {urn.split('=', 1)[1]}"

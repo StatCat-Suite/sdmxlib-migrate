@@ -221,11 +221,13 @@ def test_deploy_to_a_shared_fmr_sends_what_it_does_not_hold(tmp_path: Path, monk
     assert "dry run: 10 new, 1 adds agencies" in output
     assert "adds agencies to SDMX:AGENCIES(1.0): STC, CA1" in output
     assert "deploying adds: sends the 10 new, adds agencies to 1, and replaces nothing shared holds" in output
-    # Two stable versions of one codelist: one at a time, FMR takes the second as replacing the first, so
-    # deploy sends them in one message, and both are held.
-    assert "sends it as one message" in output
+    # Two stable versions of one codelist: one at a time, sdmxlib sends the second under replace, which FMR
+    # adds beside the first, so the load goes one artefact at a time and both are held.
+    assert "sends it as one message" not in output
+    assert "under replace" not in output
     assert "sdmxlib expects FMR to refuse" not in output
-    assert fake.submissions == 3  # each agency scheme on its own, as sdmxlib sends them, then one message
+    assert fake.submissions == 11  # one POST for each of the 11 artefacts
+    assert _replaced_in(fake) == {"SDMX:AGENCIES(1.0)", "STC:CL_B(2.0.0)"}
     assert _agencies(fake) == ["SDMX", "METATECH", "STC", "CA1"]
     report = _report(tmp_path)
     assert all(a.verdict is Verdict.ACCEPTED for a in report.artefacts)
@@ -245,7 +247,9 @@ def test_deploy_to_a_shared_fmr_holding_a_stable_version_sends_one_artefact_at_a
     first.mkdir()
     again.mkdir()
     _ = _deploy(first, monkeypatch, fake, "--to", "shared", "--confirm", "shared")
-    # It holds STC:CL_B at 1.0.0, so under append it refuses 2.0.0, and in one message all four with it.
+    before = fake.submissions
+    # It holds STC:CL_B at 1.0.0 before the load, so under append it refuses 2.0.0, and in one message all
+    # four with it.
     for key in (
         ("STC", "CL_A", "1.0.0"),
         ("STC", "CL_B", "2.0.0"),
@@ -259,7 +263,11 @@ def test_deploy_to_a_shared_fmr_holding_a_stable_version_sends_one_artefact_at_a
     assert "deploying adds: sends the 4 new, and replaces nothing shared holds" in output
     assert "sends it as one message" not in output
     assert "STC:CL_B(2.0.0): FMR holds it at the stable version 1.0.0" in output
-    assert fake.submissions == 3 + 4
+    assert (
+        "1 of those are versions of artefacts shared holds another version of by then, which FMR refuses under "
+        "append: assessed with `--against shared`, each is asked about or sent under replace"
+    ) in output
+    assert fake.submissions == before + 4
     assert fake.held == {**held, ("STC", "CL_A", "1.0.0"): fake.held["STC", "CL_A", "1.0.0"]}
     report = _report(again)
     assert {a.urn.split("=", 1)[1]: a.verdict for a in report.artefacts} == {
@@ -381,8 +389,9 @@ def test_a_version_the_fmr_holds_another_of_is_sent_under_replace_when_answered_
     subject, migration = _against(fake, tmp_path)
     dry, report = _sent(migration, fake, _since(subject, fake, tmp_path))
     assert dry.taken == ()
-    # STC:CL_A(1.0.0) as answered; STC:CL_B(2.0.0) because the load sends 1.0.0 before it, which FMR holds by then.
-    assert [urn.split("=", 1)[1] for urn in dry.replace] == ["STC:CL_A(1.0.0)", "STC:CL_B(2.0.0)"]
+    # STC:CL_A(1.0.0) as answered. sdmxlib sends STC:CL_B(2.0.0) under replace itself: the load adds 1.0.0
+    # before it, which FMR holds by then.
+    assert [urn.split("=", 1)[1] for urn in dry.replace] == ["STC:CL_A(1.0.0)"]
     assert dry.answered == 1
     assert dry.granularity == "artefact"
     assert _replaced_in(fake) == {"SDMX:AGENCIES(1.0)", "STC:CL_A(1.0.0)", "STC:CL_B(2.0.0)"}
@@ -395,9 +404,9 @@ def test_a_version_the_fmr_holds_another_of_is_sent_under_replace_when_answered_
     assert sent["STC:CL_A(1.0.0)"] is Verdict.ACCEPTED
     assert sent["STC:CL_B(2.0.0)"] is Verdict.ACCEPTED
     lines = "\n".join(dry_run_lines(dry))
-    assert "sends 2 of the new under replace, where FMR adds a version beside the ones it holds:" in lines
+    assert "sends 1 of the new under replace, where FMR adds a version beside the ones it holds:" in lines
     assert "1 as answered (fmr.held-version): versions of artefacts shared holds" in lines
-    assert "1 of artefacts this load sends more than one version of" in lines
+    assert "an earlier deploy of this run added" not in lines
     assert "assess --against" not in lines
 
 
@@ -407,20 +416,53 @@ def test_a_run_not_assessed_against_the_fmr_sends_nothing_under_replace_and_name
     fake = _holding_another_version()
     dry, report = _sent(migrated, fake, None)
     assert (dry.replace, dry.answered, dry.against) == ((), 0, None)
-    assert _replaced_in(fake) == {"SDMX:AGENCIES(1.0)"}
-    # One at a time under append, STC:CL_B(2.0.0) follows 1.0.0 and is refused.
-    assert dry.held_versions == 1
-    assert dry.refused[f"{CL}=STC:CL_B(2.0.0)"].startswith("FMR holds it at the stable version 1.0.0")
-    assert ("STC", "CL_B", "2.0.0") not in fake.held
+    # sdmxlib sends STC:CL_B(2.0.0) under replace: the load itself adds 1.0.0 before it.
+    assert _replaced_in(fake) == {"SDMX:AGENCIES(1.0)", "STC:CL_B(2.0.0)"}
+    assert dry.held_versions == 0
+    assert ("STC", "CL_B", "2.0.0") in fake.held
     # The dry run looked up only the URNs it sends, so it did not see STC:CL_A(2.0.0), and FMR refused 1.0.0.
     assert f"{CL}=STC:CL_A(1.0.0)" not in dry.refused
     (unforeseen,) = (a for a in report.artefacts if a.urn.endswith("STC:CL_A(1.0.0)"))
     assert unforeseen.verdict is Verdict.REFUSED
     assert ("STC", "CL_A", "1.0.0") not in fake.held
-    assert (
-        "1 of those are versions of artefacts shared holds another version of by then, which FMR refuses under "
-        "append: assessed with `--against shared`, each is asked about or sent under replace"
-    ) in "\n".join(dry_run_lines(dry))
+    assert "assess --against" not in "\n".join(dry_run_lines(dry))
+
+
+def test_a_version_of_an_artefact_an_earlier_deploy_added_is_sent_under_replace(tmp_path: Path) -> None:
+    fake = _holding_another_version()
+    subject, migration = _against(fake, tmp_path)
+    # An earlier deploy of this run got as far as STC:CL_B(1.0.0), so the FMR holds it before this load.
+    (first,) = (a for a in migration.message.codelists if (a.id, a.version) == ("CL_B", "1.0.0"))
+    fake.hold(first)
+    dry, report = _sent(migration, fake, _since(subject, fake, tmp_path))
+    assert dry.taken == ()
+    assert [urn.split("=", 1)[1] for urn in dry.replace] == ["STC:CL_A(1.0.0)", "STC:CL_B(2.0.0)"]
+    assert dry.answered == 1
+    assert _replaced_in(fake) == {"SDMX:AGENCIES(1.0)", "STC:CL_A(1.0.0)", "STC:CL_B(2.0.0)"}
+    assert ("STC", "CL_B", "2.0.0") in fake.held
+    assert all(a.verdict is Verdict.ACCEPTED for a in report.artefacts)
+    assert "1 of artefacts an earlier deploy of this run added" in "\n".join(dry_run_lines(dry))
+
+
+def test_a_later_draft_of_an_artefact_the_load_adds_sends_the_load_as_one_message(tmp_path: Path) -> None:
+    # One at a time, sdmxlib sends a later draft under append and FMR refuses it; one message takes both.
+    holdings = read_holdings(pull_fixture(tmp_path / "pulls"))
+    draft = sl.Codelist(
+        "CL_A", "STC", version="1.1.0-draft", name={"en": "A"}, codes=[sl.Code(id="X", name={"en": "X"})]
+    )
+    # Less the metadata structure, which references a concept scheme the fixture lacks and refuses the message.
+    kept = [artefact for artefact in holdings.artefacts if not isinstance(artefact, sl.MetadataStructure)]
+    message = sl.StructureMessage.containing(*kept, draft)
+    subject = Subject(SOURCE, attrs.evolve(holdings, message=message), NAMES)
+    assessment = assess([subject], sdmxlib="0.93.0")
+    migration = migrate(subject, assessment, recommended(assessment, "fixture"), sdmxlib="0.93.0")
+    fake = shipped()
+    dry, report = _sent(migration, fake, None)
+    assert dry.granularity == "message"
+    assert dry.refused == {}
+    assert "sends it as one message" in "\n".join(dry_run_lines(dry))
+    assert ("STC", "CL_A", "1.1.0-draft") in fake.held
+    assert all(a.verdict is Verdict.ACCEPTED for a in report.artefacts)
 
 
 def test_what_the_fmr_holds_is_never_sent_under_replace(tmp_path: Path) -> None:
@@ -463,7 +505,7 @@ def test_deploy_assessed_against_the_fmr_sends_the_answered_versions_under_repla
         "20261125T130002Z",
     ]
     assert "shared: holds 2 artefacts" in output
-    assert "sends 2 of the new under replace" in output
+    assert "sends 1 of the new under replace" in output
     assert "sdmxlib expects FMR to refuse" not in output
     assert fake.actions[f"{CL}=STC:CL_A(1.0.0)"] == "REPLACE"
     assert {key[2] for key in fake.held if key[:2] == ("STC", "CL_A")} == {"1.0.0", "2.0.0"}
@@ -472,7 +514,7 @@ def test_deploy_assessed_against_the_fmr_sends_the_answered_versions_under_repla
     assert all(a.agrees for a in report.artefacts)
     (path,) = (tmp_path / "deploy").glob("*/fixture/shared/dry-run.json")
     dry = msgspec.json.Decoder(DryRun).decode(path.read_bytes())
-    assert (dry.against, dry.answered, len(dry.replace), dry.taken) == ("20261125T130002Z", 1, 2, ())
+    assert (dry.against, dry.answered, len(dry.replace), dry.taken) == ("20261125T130002Z", 1, 1, ())
 
 
 def test_a_version_the_fmr_took_since_the_assessment_is_found(tmp_path: Path) -> None:
