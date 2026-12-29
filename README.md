@@ -217,8 +217,10 @@ them, and every agency it declares stays as it is.
 
 A run assessed against the FMR it is deployed to (`assess --against`) sends
 under `replace` each version answered so (`fmr.held-version`), and each
-version of an artefact the migration brings more than one version of, where
-append would refuse it. Everything else goes under `append`. Only a URN the
+version of an artefact an earlier deploy of the run added, where append
+would refuse it. Everything else goes under `append`: sdmxlib itself sends a
+later stable version of an artefact the load adds under `replace`
+(`FmrRegistry.submit`). Only a URN the
 FMR does not hold is sent under `replace`, so nothing it holds changes, and
 the dry run lists what goes under `replace`. The deploy pulls the registry
 again first. If it has taken a version since the assessment, of an artefact
