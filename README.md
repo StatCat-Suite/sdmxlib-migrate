@@ -239,6 +239,32 @@ sent. `assess --against` is the way to send such a version. The dry run compares
 to hold when added to, so an agency scheme that keeps its own agencies is
 identical, not changed.
 
+### Several sources into one registry
+
+FMR refuses a stable version lower than the highest it holds of the
+artefact in the same major, under append and under replace: once it holds
+`1.1.0`, it never takes `1.0.0`. So sources that hold one artefact at
+different versions can block each other deployed one after the other. If one
+holds a codelist at `1.0` and `1.1` and another only at `1.1`, the first
+must go first; if the second also holds another codelist below the first's
+version, it must go first too, and no order works.
+
+Deploy them as one load instead:
+
+```bash
+sdmxlib-migrate deploy data/assess/<run a>/answers-a.toml data/assess/<run b>/answers-b.toml --to staging
+```
+
+Each source keeps its own run and answers; only the load is shared
+(`sl.migration.combine`). It sends the versions of each artefact in
+ascending order, whichever source holds them, and an artefact several hold
+with the same content once. One two of them hold with other content stops
+the deploy, naming it, as `catalogue` does: nothing chooses between them.
+They must all be assessed against the same copy of the registry
+(`assess --against`), or none. The dry run and the load report say what
+each source brought, and go in `data/deploy/together/<when>/<to>/`, with
+`runs.json` naming the runs.
+
 ## Verifying sdmxlib against a local FMR
 
 The strong test of sdmxlib's FMR rules: load a source and see whether FMR

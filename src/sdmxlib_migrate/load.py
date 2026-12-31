@@ -19,7 +19,7 @@ candidate rule for sdmxlib's FMR target.
 """
 
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal
@@ -78,6 +78,8 @@ class Loaded(msgspec.Struct, frozen=True, kw_only=True):
     """The artefact refused in the same load whose refusal FMR names as this one's reason."""
     unread: str = ""
     """Why it could not be read back, when FMR accepted it and the read failed."""
+    sources: tuple[str, ...] = ()
+    """The sources it came from, when several are loaded as one (`apply.together`)."""
 
     @property
     def agrees(self) -> bool:
@@ -254,6 +256,8 @@ def load(
         for urn, artefact in sent.items()
         if only is None or urn in only
     )
+    if len(migration.origins) > 0:
+        loaded = tuple(msgspec.structs.replace(a, sources=migration.origins.get(a.urn, ())) for a in loaded)
     return LoadReport(
         source=migration.report.source,
         run=migration.report.run,
@@ -262,6 +266,24 @@ def load(
         started=started,
         artefacts=loaded,
     )
+
+
+def sources_lines(sources: Iterable[tuple[str, ...]]) -> Iterator[str]:
+    """For a load of several sources, how many of its artefacts each brought, and how many several did.
+
+    Args:
+        sources: The sources of each artefact of a dry run or a load (`Loaded.sources`).
+
+    Yields:
+        One line, or none for one source's load.
+    """
+    each = list(sources)
+    brought: Counter[str] = Counter(source for one in each for source in one)
+    if len(brought) == 0:
+        return
+    shared = sum(1 for one in each if len(one) > 1)
+    counts = ", ".join(f"{source} {count}" for source, count in brought.items())
+    yield f"  one load of {len(brought)} sources: {counts}; {shared} of them from more than one, sent once"
 
 
 def report_lines(report: LoadReport) -> Iterator[str]:
@@ -279,6 +301,7 @@ def report_lines(report: LoadReport) -> Iterator[str]:
     yield f"{report.source} into FMR {report.fmr}: {len(artefacts)} artefacts; " + ", ".join(
         f"{verdicts[name]} {name}" for name in order if verdicts[name] > 0
     )
+    yield from sources_lines(a.sources for a in artefacts)
     held = sum(1 for a in artefacts if a.held)
     identical = sum(1 for a in artefacts if a.held and len(a.differences) == 0)
     yield f"  held {held}; identical to what was sent {identical}"

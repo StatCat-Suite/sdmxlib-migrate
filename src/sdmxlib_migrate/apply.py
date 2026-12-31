@@ -22,6 +22,7 @@ What is ours:
 - **The archive.** Everything left out is kept as SDMX-ML 2.1, as pulled.
 """
 
+import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from enum import StrEnum
@@ -30,11 +31,12 @@ from typing import Literal
 
 import msgspec
 import sdmxlib as sl
-from attrs import frozen
+from attrs import field, frozen
 
 from sdmxlib_migrate.answers import Answer, Answers
 from sdmxlib_migrate.assess import Subject, plan
 from sdmxlib_migrate.assessment import Assessment, Question, Status
+from sdmxlib_migrate.catalogue import ConflictError
 from sdmxlib_migrate.holdings import Holdings
 from sdmxlib_migrate.rules import READ_REFUSED, left_out
 
@@ -77,17 +79,23 @@ class ApplyReport(msgspec.Struct, frozen=True, kw_only=True):
 
 @frozen
 class Migration:
-    """A source's migrated structures, what became of each artefact, and what the load should expect."""
+    """A source's migrated structures, what became of each artefact, and what the load should expect.
+
+    Or several sources' as one load (`together`): then `report` names them all, and `origins` says which
+    sources each artefact came from.
+    """
 
     report: ApplyReport
     message: sl.StructureMessage
     """The migrated structures."""
     left_out: tuple[sl.MaintainableArtefact, ...]
     """What was left out, as pulled."""
-    applied: sl.migration.Applied
+    applied: sl.migration.Applied | sl.migration.Combined
     """sdmxlib's result, which predicts a load: `expected`, and `expected_for` an action and what a registry holds."""
     target: sl.migration.Target
     """sdmxlib's target the plan was made for: the format to write, and the deviations it allows."""
+    origins: Mapping[str, tuple[str, ...]] = field(factory=dict)
+    """For a load of several sources, the sources each artefact of `message` came from, by its URN; empty for one."""
 
     @property
     def expected(self) -> Mapping[str, sl.migration.Expected]:
@@ -277,6 +285,62 @@ def migrate(
         added=tuple(added),
     )
     return Migration(report=report, message=result.message, left_out=tuple(left), applied=result, target=planned.target)
+
+
+#: How `together` joins the sources of a combined load, in its report.
+JOINED = "+"
+
+
+def together(migrations: Sequence[Migration]) -> Migration:
+    """Several sources' migrations as one load (`sl.migration.combine`), for one registry.
+
+    FMR refuses a stable version lower than the highest it holds in the
+    same major, so sources holding one artefact at different versions can
+    each block the other's lower version, deployed one after the other. One
+    load sends the versions of an artefact in ascending order, whichever
+    source holds them. Each source keeps its own answers; only the load is
+    shared.
+
+    Args:
+        migrations: One per source, each from `migrate`; one is returned as it is.
+
+    Returns:
+        The load: its report names every source (`JOINED`), and `origins` the sources of each artefact.
+
+    Raises:
+        ConflictError: If two sources hold one URN with different content: nothing chooses between them.
+        ValueError: If one of *migrations* is already a load of several.
+    """
+    if len(migrations) == 1:
+        return migrations[0]
+    applied = [migration.applied for migration in migrations if isinstance(migration.applied, sl.migration.Applied)]
+    if len(applied) < len(migrations):
+        msg = "together takes each source's own migration, not a load already made of several"
+        raise ValueError(msg)
+    names = tuple(migration.report.source for migration in migrations)
+    try:
+        combined = sl.migration.combine(*applied)
+    except ValueError as err:
+        # sdmxlib numbers the sources in the order given; a person reads them by name.
+        named = re.sub(r"sources (\d+) and (\d+)", lambda m: f"{names[int(m[1])]} and {names[int(m[2])]}", str(err))
+        raise ConflictError(named) from err
+    first = migrations[0].report
+    report = ApplyReport(
+        run=JOINED.join(migration.report.run for migration in migrations),
+        source=JOINED.join(names),
+        sdmxlib=first.sdmxlib,
+        target=first.target,
+        applied=tuple(a for migration in migrations for a in migration.report.applied),
+        added=tuple(dict.fromkeys(urn for migration in migrations for urn in migration.report.added)),
+    )
+    return Migration(
+        report=report,
+        message=combined.message,
+        left_out=tuple(a for migration in migrations for a in migration.left_out),
+        applied=combined,
+        target=combined.target,
+        origins={urn: tuple(names[i] for i in indexes) for urn, indexes in combined.origins.items()},
+    )
 
 
 def recommended(assessment: Assessment, source: str, *, keep: bool = False) -> Answers:

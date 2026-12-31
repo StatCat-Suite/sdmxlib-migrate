@@ -83,7 +83,7 @@ trailer, and pull request descriptions, issues and comments carry no
   it may be written: replaced in locally, added to elsewhere), `load.py`
   (`verify`, sdmxlib's FMR harness: submit, read back, `sl.diff`, score the
   predictions), `deploy.py` (the dry run against an FMR, then the
-  load), `cli.py`.
+  load; several sources as one, `apply.together`), `cli.py`.
 - `tests/fixtures/dotstat/` — a tiny SDMX 2.1 .Stat space with one artefact per case,
   served by a mock NSI (`tests/fixture.py`); `tests/fake_fmr.py` is a fake FMR
   doing what 12.5.0 was seen to do.
