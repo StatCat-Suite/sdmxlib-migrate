@@ -10,6 +10,8 @@
 - Resubmitting what it already holds answers with no `SubmissionResult`.
 - Under `APPEND` it refuses, with an `Error` and a 400, what it holds with
   other content, and any version of what it holds at a stable version.
+- It refuses a stable version lower than the highest stable version it
+  holds of the artefact in the same major, under either action.
 - A submission of several artefacts (`granularity="message"`) is judged
   against what it held before it, so versions of one artefact sent together
   do not refuse each other; any of it refused refuses the whole, with an
@@ -221,22 +223,27 @@ class FakeFmr:
             return urn
         return urn.replace(f".{parsed.artefact_class}=", f".{item}=", 1) + ".X"
 
+    def _refusal(self, artefact: sl.MaintainableArtefact, body: bytes) -> str | None:
+        # FMR's text for a submission it refuses with a result, not an `Error`; None when it does not.
+        urn = str(artefact.urn)
+        missing = next((other for other in sorted(self.refused) if other.encode() in body), None)
+        if missing is not None:
+            return f"Could not resolve reference from structure '{urn}' to structure '{self._named(missing)}'"
+        if isinstance(artefact, sl.DataConstraint) and artefact.constraint_type is sl.ConstraintType.ACTUAL:
+            return "Submission of DataConstraints with Role specified as 'Actual' is not supported"
+        if isinstance(artefact, sl.Codelist) and artefact.is_final:
+            expected = self._codes_removed(artefact)
+            if expected is not None:
+                return f"Version is lower then the expected version of {expected}"
+        return None
+
     def _judge(
         self, artefact: sl.MaintainableArtefact, body: bytes, action: str, before: Mapping[Key, object]
     ) -> httpx2.Response:
         urn = str(artefact.urn)
-        missing = next((other for other in sorted(self.refused) if other.encode() in body), None)
-        if missing is not None:
-            text = f"Could not resolve reference from structure '{urn}' to structure '{self._named(missing)}'"
-            return httpx2.Response(200, content=registry_response(urn, "Failure", text))
-        if isinstance(artefact, sl.DataConstraint) and artefact.constraint_type is sl.ConstraintType.ACTUAL:
-            text = "Submission of DataConstraints with Role specified as 'Actual' is not supported"
-            return httpx2.Response(200, content=registry_response(urn, "Failure", text))
-        if isinstance(artefact, sl.Codelist) and artefact.is_final:
-            expected = self._codes_removed(artefact)
-            if expected is not None:
-                text = f"Version is lower then the expected version of {expected}"
-                return httpx2.Response(200, content=registry_response(urn, "Failure", text))
+        refusal = self._refusal(artefact, body)
+        if refusal is not None:
+            return httpx2.Response(200, content=registry_response(urn, "Failure", refusal))
         key = (artefact.agency_id, artefact.id.upper(), artefact.version)
         if self.held.get(key) == (artefact.id, body):
             return httpx2.Response(200, content=registry_response(urn, None))
@@ -246,6 +253,11 @@ class FakeFmr:
                 f"'{replaced}'.  Change action to REPLACE for submission to succeed."
             )
             return httpx2.Response(400, content=_ERROR.format(text=text).encode())
+        if (latest := _higher(artefact, before)) is not None:
+            text = (
+                f"Version '{artefact.version}' is lower then the latest version '{latest}' for this the major release"
+            )
+            return httpx2.Response(200, content=registry_response(urn, "Failure", text))
         if isinstance(artefact, sl.AgencyScheme) and key == AGENCIES and key in self.held:
             body = self._add_agencies(artefact)
         self.held[key] = (artefact.id, body)
@@ -257,6 +269,22 @@ class FakeFmr:
 def _served(original: str, body: bytes) -> bytes:
     # What is held as FMR serves it: it renames the artefact, not the text that happens to contain its id.
     return re.sub(rf'(id="|:){re.escape(original)}([("])'.encode(), rf"\g<1>{original.upper()}\g<2>".encode(), body)
+
+
+def _higher(artefact: sl.MaintainableArtefact, before: Mapping[Key, object]) -> str | None:
+    # The highest stable version held of `artefact` in its major, when it is above `artefact`'s stable version.
+    if _STABLE.fullmatch(artefact.version) is None:
+        return None
+    agency, id, major = artefact.agency_id, artefact.id.upper(), _major(artefact.version)
+    above = [
+        version
+        for held_agency, held_id, version in before
+        if (held_agency, held_id) == (agency, id)
+        and _STABLE.fullmatch(version) is not None
+        and _major(version) == major
+        and sl.version_key(version) > sl.version_key(artefact.version)
+    ]
+    return max(above, key=sl.version_key) if len(above) > 0 else None
 
 
 def _replaced(artefact: sl.MaintainableArtefact, before: Mapping[Key, object]) -> str | None:

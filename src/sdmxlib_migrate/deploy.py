@@ -50,7 +50,7 @@ from attrs import frozen
 from sdmxlib_migrate.apply import Migration
 from sdmxlib_migrate.assess import Against
 from sdmxlib_migrate.fmr import Connection, Write
-from sdmxlib_migrate.load import Granularity, Prediction, Sending, unpredicted
+from sdmxlib_migrate.load import Granularity, Prediction, Sending, sources_lines, unpredicted
 
 
 class Standing(StrEnum):
@@ -81,6 +81,8 @@ class Looked(msgspec.Struct, frozen=True, kw_only=True):
     """Why it could not be read, when unread."""
     adds: tuple[str, ...] = ()
     """The agencies the migration declares that the held scheme does not, when it adds agencies."""
+    sources: tuple[str, ...] = ()
+    """The sources it came from, when several are deployed as one load (`apply.together`)."""
 
 
 class DryRun(msgspec.Struct, frozen=True, kw_only=True):
@@ -251,6 +253,8 @@ def dry_run(
     )
     whole = migration.applied.expected_for(action=action, held=holds)
     looked = [_stand(one, whole.get(urn := str(one.artefact.urn)), migration.applied.written(urn)) for one in found]
+    if len(migration.origins) > 0:
+        looked = [msgspec.structs.replace(a, sources=migration.origins.get(a.urn, ())) for a in looked]
     report = migration.report
     dry = DryRun(
         run=report.run,
@@ -359,6 +363,7 @@ def dry_run_lines(dry: DryRun) -> Iterator[str]:
             yield f"  unread {a.urn.split('=', 1)[1]}: {a.reason[:120]}"
         elif a.standing is Standing.ADDS:
             yield f"  adds agencies to {a.urn.split('=', 1)[1]}: {', '.join(a.adds)}"[:160]
+    yield from sources_lines(a.sources for a in dry.artefacts)
     yield from _sending_lines(dry, standings)
     if len(dry.taken) > 0:
         yield (

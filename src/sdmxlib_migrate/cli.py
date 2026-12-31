@@ -24,7 +24,7 @@ from sdmxlib_migrate.answers import (
     read_answers_file,
     write_answers_file,
 )
-from sdmxlib_migrate.apply import ApplyError, Migration, migrate, recommended, write_migration
+from sdmxlib_migrate.apply import ApplyError, Migration, migrate, recommended, together, write_migration
 from sdmxlib_migrate.apply import report_lines as apply_lines
 from sdmxlib_migrate.assess import Against, RunIdError, Subject, parse_run_id, sdmxlib_version, summarise
 from sdmxlib_migrate.assess import assess as assess_subjects
@@ -71,6 +71,8 @@ DEFAULT_CONFIG = Path("sources.toml")
 AGENCIES = "agencies.toml"
 DEFAULT_PULLS = Path("data/raw")
 DEFAULT_DEPLOYS = Path("data/deploy")
+#: Where a deploy of several sources as one load goes, under `DEFAULT_DEPLOYS`.
+TOGETHER = "together"
 
 #: sdmxlib's rule for an agency it cannot declare without a name.
 _UNNAMED = "agency.unnamed"
@@ -566,8 +568,11 @@ def answers_command(
 @app.command("deploy")
 def deploy_command(
     answered: Annotated[
-        Path,
-        typer.Argument(help="An answered workbook (decisions-<source>.xlsx) or answers file (answers-<source>.toml)."),
+        list[Path],
+        typer.Argument(
+            help="One answered workbook (decisions-<source>.xlsx) or answers file (answers-<source>.toml) per "
+            "source; several are deployed as one load."
+        ),
     ],
     *,
     to: Annotated[str, typer.Option("--to", help="The FMR to deploy to: local, or a name under [registries].")],
@@ -579,27 +584,27 @@ def deploy_command(
         str | None, typer.Option("--confirm", help="The FMR's name again, to deploy without being asked.")
     ] = None,
 ) -> None:
-    """Deploy a source's answers to an FMR: a dry run first, then, confirmed, the load and its read-back.
+    """Deploy sources' answers to an FMR: a dry run first, then, confirmed, the load and its read-back.
 
     A local FMR is replaced in. Any other is only added to: what it does not
     hold, and nothing it holds is replaced. A run assessed against it
     (assess --against) sends under replace each version it does not hold of
     an artefact it holds that was answered so, and stops when it has taken a
     version since that no answer knew of.
+
+    Several sources go as one load, so the versions of an artefact they
+    share are sent in ascending order whichever source holds them: FMR
+    refuses a version below the highest it holds in the same major, so
+    loaded one after the other each could block the other's. They must all
+    be assessed against the same copy of the FMR, or none, and an artefact
+    two of them hold with different content stops the deploy.
     """
     parsed = _config(config)
     fmr = _registry(parsed, to)
     if confirm is not None and confirm != to:
         _fail(FmrError(f"--confirm {confirm!r} is not --to {to!r}"), EXIT_BAD_INPUT)
-    _receives(fmr, to, _answered_meta(answered).source)
-    meta, subject, assessment, answers = _answered(answered, config, pulls)
-    assessed = _assessed_against(subject, to, answered)
-    try:
-        migration = migrate(subject, assessment, answers, sdmxlib=sdmxlib_version())
-    except ApplyError as err:
-        _fail(err, EXIT_BAD_INPUT)
-    directory = DEFAULT_DEPLOYS / meta.run / meta.source / to
-    directory.mkdir(parents=True, exist_ok=True)
+    migration, assessed = _deployable(answered, to, config, pulls)
+    directory = _deploy_directory(migration, answered, to)
     with _connect(fmr, _fmr_release(parsed)) as connection:
         # Assessed against this FMR, everything it holds now is read, to predict from and to compare.
         held = None if assessed is None else Since(assessed, _pull_registry(to, fmr, connection, pulls))
@@ -617,6 +622,51 @@ def deploy_command(
             return
         report = load(migration, connection, sdmxlib=sdmxlib_version(), started=datetime.now(UTC), sending=sending)
     _write_load(report, directory)
+
+
+def _deployable(answered: Sequence[Path], to: str, config: Path, pulls: Path) -> tuple[Migration, Against | None]:
+    # Each source's migration, as one load, and what the FMR held when they were assessed against it.
+    parsed = _config(config)
+    fmr = _registry(parsed, to)
+    sources = [_answered_meta(path).source for path in answered]
+    if len(set(sources)) < len(sources):
+        _fail(FmrError(f"each source is deployed once: {sources}"), EXIT_BAD_INPUT)
+    for source in sources:
+        _receives(fmr, to, source)
+    migrations: list[Migration] = []
+    against: list[Against | None] = []
+    for path in answered:
+        _, subject, assessment, answers = _answered(path, config, pulls)
+        against.append(_assessed_against(subject, to, path))
+        try:
+            migrations.append(migrate(subject, assessment, answers, sdmxlib=sdmxlib_version()))
+        except ApplyError as err:
+            _fail(err, EXIT_BAD_INPUT)
+    copies = {None if one is None else one.holdings.pull.id for one in against}
+    if len(copies) > 1:
+        named = ", ".join(sorted("none" if copy is None else copy for copy in copies))
+        problem = (
+            f"sources deployed as one load are assessed against the same copy of {to}, or none; these were "
+            f"against {named}: assess them again together with --against {to}"
+        )
+        _fail(FmrError(problem), EXIT_BAD_INPUT)
+    try:
+        return together(migrations), against[0]
+    except ConflictError as err:
+        _fail(err, EXIT_FAILED)
+
+
+def _deploy_directory(migration: Migration, answered: Sequence[Path], to: str) -> Path:
+    # One source's deploy goes beside its run; one load of several, under when it was made, naming the runs.
+    if len(answered) == 1:
+        directory = DEFAULT_DEPLOYS / migration.report.run / migration.report.source / to
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+    directory = DEFAULT_DEPLOYS / TOGETHER / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") / to
+    directory.mkdir(parents=True, exist_ok=True)
+    runs = {path.name: _answered_meta(path).run for path in answered}
+    _ = (directory / "runs.json").write_bytes(msgspec.json.format(msgspec.json.encode(runs)))
+    return directory
 
 
 def _assessed_against(subject: Subject, to: str, answered: Path) -> Against | None:

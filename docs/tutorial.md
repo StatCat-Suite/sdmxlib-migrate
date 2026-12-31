@@ -372,6 +372,13 @@ versions it holds; `omit` leaves it out with what references it. Deploying
 that run sends those versions under `replace` and everything else under
 `append`. Nothing `staging` holds changes.
 
+With several sources going to one registry, deploy their answers together
+(`deploy <answers a> <answers b> --to staging`): one load sends each
+artefact's versions oldest first, whichever source holds them. One after
+the other, a source that brought `1.1.0` first would block another's
+`1.0.0` for good, as FMR never takes a version below one it holds in the
+same major.
+
 ## Where to go from here
 
 - Run it on a source of your own: copy `examples/sources.toml` and
